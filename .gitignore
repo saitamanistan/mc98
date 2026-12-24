@@ -7,7 +7,9 @@
 !/build-fdi.ps1
 !/make-fdi.py
 !/src/
+!/tests/
 !/docs/
 
 # Local agent notes
 /docs/agent/
+/tests/__pycache__/

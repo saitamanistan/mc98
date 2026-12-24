@@ -15,3 +15,14 @@ Shift 側は F1 先頭、F2 末尾、F3 前ページ、F4 次ページ、F5 内�
 書庫一覧・展開は選択中の LZH/LHA または RAR ファイルを対象にします。展開先は反対側のペインです。作成は選択した単一ファイルを反対側のペインに新規書庫として保存し、拡張子 .LZH/.LHA または .RAR に応じた外部プログラムを実行します。既存書庫への追加や複数ファイルの選択には未対応。外部ツールの展開時の上書き確認はツール自身が扱います。
 
 英数字の 8.3 ファイル名を想定します。コピー・移動・削除は通常ファイルのみで既存ファイルを上書きしません。移動はコピー成功後に元を削除します。属性・時刻保持、ディレクトリ再帰、日本語ファイル名、画面復元は未対応。各ペインの表示は最大200件です。
+
+FreeDOS(98) と Unicorn PC-98 による DOS 結合テストは、ビルド済みの `MC98.EXE`、pc98-clean-bios の C コア・Python 環境・BIOS banks、および同プロジェクトの最小 FreeDOS 起動イメージを用意して実行します。
+
+```sh
+/path/to/pc98-clean-bios/.venv/bin/python tests/run_freedos.py \
+  --clean-bios /path/to/pc98-clean-bios \
+  --image /path/to/freedos98-min.img --exe MC98.EXE
+python3 -m unittest discover -s tests -p 'test_freedos_runner.py' -v
+```
+
+入力イメージから一時ディスクを生成し、FreeDOS 起動、MC98 の一覧、ディレクトリ作成、DOS への復帰を確認します。元のイメージは変更せず、一時ディスクは実行後に削除します。`--banks` で BIOS banks の場所、`--budget` と `--slice` で待機時の命令数を指定できます。DOS や BIOS は同梱しません。このテストは実機・別 DOS での確認を代替しません。
