@@ -11,3 +11,5 @@
 
 # Local agent notes
 /docs/agent/
+
+!/tests/
