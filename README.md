@@ -16,13 +16,13 @@ Shift 側は F1 先頭、F2 末尾、F3 前ページ、F4 次ページ、F5 内�
 
 英数字の 8.3 ファイル名を想定します。コピー・移動・削除は通常ファイルのみで既存ファイルを上書きしません。移動はコピー成功後に元を削除します。属性・時刻保持、ディレクトリ再帰、日本語ファイル名、画面復元は未対応。各ペインの表示は最大200件です。
 
-FreeDOS(98) と Unicorn PC-98 による DOS 結合テストは、ビルド済みの `MC98.EXE`、pc98-clean-bios の C コア・Python 環境・BIOS banks、および同プロジェクトの最小 FreeDOS 起動イメージを用意して実行します。
+FreeDOS(98) と Unicorn PC-98 による DOS 結合テストは、pc98-clean-bios をサブモジュールとして利用します。最初に `git submodule update --init --recursive` を実行し、サブモジュールの手順に従って C コア、Python 環境、BIOS banks を用意してください。FreeDOS 起動イメージとビルド済み `MC98.EXE` は別途必要です。共通 API は pc98-clean-bios の Issue #336 / PR #337 で開発中のコミットに固定しています。
 
 ```sh
-/path/to/pc98-clean-bios/.venv/bin/python tests/run_freedos.py \
-  --clean-bios /path/to/pc98-clean-bios \
-  --image /path/to/freedos98-min.img --exe MC98.EXE
+git submodule update --init --recursive
+/path/to/python tests/run_freedos.py --image /path/to/freedos98-min.img \
+  --banks /path/to/bios-banks --exe MC98.EXE
 python3 -m unittest discover -s tests -p 'test_freedos_runner.py' -v
 ```
 
-入力イメージから一時ディスクを生成し、FreeDOS 起動、MC98 の一覧、ディレクトリ作成、DOS への復帰を確認します。元のイメージは変更せず、一時ディスクは実行後に削除します。`--banks` で BIOS banks の場所、`--budget` と `--slice` で待機時の命令数を指定できます。DOS や BIOS は同梱しません。このテストは実機・別 DOS での確認を代替しません。
+サブモジュールの代わりに別のチェックアウトを使う場合は `--clean-bios /path/to/pc98-clean-bios` を指定します。入力イメージから一時ディスクを生成し、FreeDOS 起動、MC98 の一覧、ディレクトリ作成、DOS への復帰を確認します。元のイメージは変更せず、一時ディスクは実行後に削除します。`--slice` で画面確認間の命令数を指定できます。DOS や BIOS は同梱しません。実機・別 DOS での確認は別途必要です。

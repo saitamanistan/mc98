@@ -7,25 +7,34 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 
-class WaitTests(unittest.TestCase):
-    def test_already_ready(self):
-        self.assertEqual(runner.wait_for(lambda: 'ready', lambda _: self.fail('ran'), 'ready', 10, 2), 0)
+class FakeSession:
+    def __init__(self, confirm):
+        self.confirm = confirm
+        self.commands = []
+        self.expected = []
 
-    def test_last_partial_slice_and_success(self):
-        steps = []
-        self.assertEqual(runner.wait_for(lambda: 'ready' if sum(steps) == 5 else '', steps.append, 'ready', 5, 3), 5)
-        self.assertEqual(steps, [3, 2])
+    def wait(self, value):
+        self.expected.append(value)
 
-    def test_timeout_includes_screen(self):
-        with self.assertRaisesRegex(RuntimeError, '(?s)missing.*last screen'):
-            runner.wait_for(lambda: 'last screen', lambda _: None, 'missing', 0, 1)
+    def command(self, value):
+        self.commands.append(value)
 
-    def test_alternative_screen(self):
-        self.assertEqual(runner.wait_for(lambda: 'confirm', lambda _: None, ('prompt', 'confirm'), 1, 1), 0)
+    def screen(self):
+        return 'Exit MC98? Y/N' if self.confirm else 'A:\\>'
 
-    def test_missing_input(self):
-        with self.assertRaises(FileNotFoundError):
-            runner.make_disk(None, Path('/nonexistent/mc98.img'), Path('MC98.EXE'))
+
+class ScenarioTests(unittest.TestCase):
+    def test_without_exit_confirmation(self):
+        session = FakeSession(False)
+        runner.run_scenario(session)
+        self.assertEqual(session.commands, ['MC98', 'NTESTDIR', 'Q'])
+        self.assertIn('Directory created', session.expected)
+
+    def test_with_exit_confirmation(self):
+        session = FakeSession(True)
+        runner.run_scenario(session)
+        self.assertEqual(session.commands, ['MC98', 'NTESTDIR', 'Q', 'Y'])
+        self.assertEqual(session.expected[-1], 'A:\\>')
 
 
 if __name__ == '__main__':

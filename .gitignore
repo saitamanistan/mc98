@@ -1,6 +1,8 @@
 # Local disk images, tools, and build outputs
 /*
 !/.gitignore
+!/.gitmodules
+!/vendor/
 !/AGENTS.md
 !/README.md
 !/build.ps1
