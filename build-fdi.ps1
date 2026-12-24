@@ -1,0 +1,16 @@
+param(
+    [string]$Watcom = $env:WATCOM,
+    [Parameter(Mandatory = $true)][string]$CleanBios
+)
+$ErrorActionPreference = 'Stop'
+$project = $PSScriptRoot
+$build = Join-Path $project 'dist\fdi-build'
+$files = Join-Path $build 'files'
+New-Item -ItemType Directory -Force (Join-Path $build 'src'), $files | Out-Null
+Copy-Item (Join-Path $project 'src\mc98.c') (Join-Path $build 'src\mc98.c') -Force
+Copy-Item (Join-Path $project 'src\viewer.inc') (Join-Path $build 'src\viewer.inc') -Force
+Copy-Item (Join-Path $project 'build.ps1') (Join-Path $build 'build.ps1') -Force
+& (Join-Path $build 'build.ps1') -Watcom $Watcom
+Copy-Item (Join-Path $build 'MC98.EXE') (Join-Path $files 'MC98.EXE') -Force
+& python (Join-Path $project 'make-fdi.py') $files (Join-Path $project 'dist\mc98-test.fdi') $CleanBios
+if ($LASTEXITCODE -ne 0) { throw 'FDI creation failed' }

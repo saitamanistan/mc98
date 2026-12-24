@@ -1,0 +1,103 @@
+#include <dos.h>
+#include <direct.h>
+#include <conio.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#include <process.h>
+#define LIMIT 200
+#define ROWS 16
+#define PATHLEN 128
+#define DIRBIT 0x10
+#define SCREEN ((volatile unsigned short far *)MK_FP(0xA000,0))
+#define ATTR ((volatile unsigned short far *)MK_FP(0xA200,0))
+typedef struct { char name[13]; unsigned char dir, attr; unsigned short date, time; unsigned long size; } Entry;
+typedef struct { char path[PATHLEN]; Entry e[LIMIT]; int count, pos, top, truncated; } Panel;
+static Panel p[2], swap_panel; static int active, single_panel; static char status[80];
+static int color_scheme;
+static char lha_tool[260],rar_tool[260],vz_tool[260];
+static void findtool(char *out,const char *exe,const char *com) { _searchenv(exe,"PATH",out); if(!*out)_searchenv(com,"PATH",out); }
+static void tools_refresh(void) { findtool(lha_tool,"LHA.EXE","LHA.COM"); findtool(rar_tool,"RAR.EXE","RAR.COM"); findtool(vz_tool,"VZ.EXE","VZ.COM"); }
+static int archive_kind(const char *name) { const char *ext=strrchr(name,'.'); if(!ext)return 0; if(!stricmp(ext,".LZH")||!stricmp(ext,".LHA"))return 1; if(!stricmp(ext,".RAR"))return 2; return 0; }
+static int selected_archive(void) { Panel *a=&p[active]; int t; if(!a->count || a->e[a->pos].dir)return 0; t=archive_kind(a->e[a->pos].name); return (t==1 && *lha_tool)||(t==2 && *rar_tool); }
+
+static void put(int x,int y,const char *s,int n,int selected) { int i; for(i=0;i<n;i++){ int k=y*80+x+i; unsigned char c=(*s)?(unsigned char)*s++:' '; SCREEN[k]=c; ATTR[k]=selected?(color_scheme?0xA5:0xC5):0xE1; } }
+static void line(int y,const char *s) { put(0,y,s,80,0); }
+static void color(int x,int y,int n,unsigned char a) { int i; for(i=0;i<n;i++)ATTR[y*80+x+i]=a; }
+static int shift_state;
+static void functionbar(int shifted) { static const char *normal[10]={"1 Help","2 Read","3 Path","4 Up","5 Copy","6 Move","7 MkDir","8 Del","9 Mode","10 Quit"}; const char *alt[10]={"S1 Top","S2 End","S3 PgUp","S4 PgDn","S5 View","","","","","S10 Quit"}; int i; if(selected_archive()){alt[5]="S6 Xtr";alt[8]="S9 List";} if(*lha_tool||*rar_tool)alt[6]="S7 Pack"; if(*vz_tool)alt[7]="S8 VZ"; for(i=0;i<10;i++){put(i*8,24,shifted?alt[i]:normal[i],8,1); color(i*8,24,1,0xE5);} }
+static int keyread(void) { union REGS in,out; int shift=-1; for(;;) { in.x.ax=0x0200; int86(0x18,&in,&out); shift_state=out.h.al&1; if(shift!=shift_state){shift=shift_state;functionbar(shift);} in.x.ax=0x0100; in.x.bx=0; int86(0x18,&in,&out); if(out.h.bh)break; } in.x.ax=0; int86(0x18,&in,&out); if(out.h.ah>=0x82 && out.h.ah<=0x8b)return 0x300+out.h.ah-0x82; if(out.h.ah>=0x62 && out.h.ah<=0x6b)return (shift_state?0x300:0x162)+out.h.ah-0x62; if(out.h.ah==0x3a)return 'k'; if(out.h.ah==0x3d)return 'j'; return out.h.al; }
+static void frame(int x,int width,int selected) { int i; unsigned char a=selected?(color_scheme?0xA1:0xC1):0xA1; for(i=0;i<width;i++){int top=2*80+x+i,bottom=21*80+x+i; SCREEN[top]=i==0?0x9C:(i==width-1?0x9D:0x95); SCREEN[bottom]=i==0?0x9E:(i==width-1?0x9F:0x95); ATTR[top]=ATTR[bottom]=a;} for(i=3;i<21;i++){int left=i*80+x,right=left+width-1; SCREEN[left]=SCREEN[right]=0x96; ATTR[left]=ATTR[right]=a;} }
+static int pathjoin(char *out,const char *base,const char *name) { int n=strlen(base); if(n+strlen(name)+2>=PATHLEN) return 0; strcpy(out,base); if(n && out[n-1]!='\\') strcat(out,"\\"); strcat(out,name); return 1; }
+static void load(Panel *a) { struct find_t f; char pat[PATHLEN]; unsigned rc; a->count=a->pos=a->top=a->truncated=0; { int n=strlen(a->path); while(n>3 && a->path[n-1]=='\\')n--; if(n>3){strcpy(a->e[0].name,".."); a->e[0].dir=1; a->e[0].size=0; a->e[0].attr=0; a->e[0].date=a->e[0].time=0; a->count=1;} } if(!pathjoin(pat,a->path,"*.*")) { strcpy(status,"Path too long"); return; } rc=_dos_findfirst(pat,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&f); while(!rc) { if(strcmp(f.name,".") && strcmp(f.name,"..")) { if(a->count==LIMIT) {a->truncated=1; break;} strcpy(a->e[a->count].name,f.name); a->e[a->count].dir=(f.attrib & DIRBIT)!=0; a->e[a->count].size=f.size; a->e[a->count].attr=f.attrib; a->e[a->count].date=f.wr_date; a->e[a->count].time=f.wr_time; a->count++; } rc=_dos_findnext(&f); } }
+static void draw(void) {
+ int i,j,x,width,first,last; char buf[80];
+ line(0," MC98                         PC-9800 FILE MANAGER                    T: COLORS");
+ color(0,0,80,0xA5); first=single_panel?active:0; last=single_panel?active+1:2;
+ for(j=first;j<last;j++){
+  Panel *a=&p[j]; x=single_panel?0:j*40; width=single_panel?80:40;
+  put(x,1,a->path,width,0); color(x,1,width,j==active?0xC1:0xA1); frame(x,width,j==active);
+  put(x+1,3,single_panel?" Name                 Size        Date        Time     Attributes":" Name                    Size",width-2,0);
+  color(x+1,3,width-2,0xC1);
+  SCREEN[3*80+x+(single_panel?15:19)]=0x96; ATTR[3*80+x+(single_panel?15:19)]=0xA1;
+  for(i=0;i<width-2;i++){int k=4*80+x+1+i;SCREEN[k]=0x95;ATTR[k]=0xA1;}
+  SCREEN[4*80+x]=0x92; SCREEN[4*80+x+width-1]=0x93;
+  for(i=0;i<ROWS;i++){
+   int n=a->top+i; buf[0]=0;
+   if(n<a->count){ Entry *e=&a->e[n];
+    if(single_panel && strcmp(e->name,"..")){
+     char size[12];
+     if(e->dir)strcpy(size,"<DIR>"); else sprintf(size,"%lu",e->size);
+     sprintf(buf," %-12s %12s   %04u-%02u-%02u  %02u:%02u     %c%c%c%c",e->name,size,
+       1980+(e->date>>9), (e->date>>5)&15, e->date&31, e->time>>11,(e->time>>5)&63,
+       e->attr&_A_RDONLY?'R':'-',e->attr&_A_HIDDEN?'H':'-',e->attr&_A_SYSTEM?'S':'-',e->attr&_A_ARCH?'A':'-');
+    } else if(e->dir)sprintf(buf," %-12s            <DIR>",e->name);
+    else sprintf(buf," %-12s       %10lu",e->name,e->size);
+   }
+   put(x+1,5+i,buf,width-2,j==active && n==a->pos && n<a->count);
+   if(n<a->count && a->e[n].dir && !(j==active && n==a->pos))color(x+1,5+i,width-2,0xA1);
+   { int col=x+(single_panel?15:19), k=(5+i)*80+col; SCREEN[k]=0x96; if(!(j==active && n==a->pos && n<a->count))ATTR[k]=0xA1; }
+  }
+ }
+ line(22,status); color(0,22,80,0xC1);
+ line(23,(p[0].truncated || p[1].truncated)?"WARNING: list limited to 200 entries":"ENTER: open/view  TAB: panel  F9: display mode  T: color scheme");
+ functionbar(shift_state);
+}
+static void mode_menu(void) {
+ int c; draw();
+ put(20,9," Display mode ",40,1);
+ put(20,10,single_panel?" Enter: Two panels":" Enter: Single panel",40,1);
+ put(20,11," Esc: Cancel",40,1);
+ for(;;){c=keyread(); if(c==27)return; if(c==13){single_panel=!single_panel; strcpy(status,single_panel?"Single panel mode":"Two panel mode"); return;}}
+}
+static int ask(const char *s) { int c; strncpy(status,s,79);status[79]=0;draw(); c=keyread(); return c=='y'||c=='Y'; }
+/* Edit the destination directory before any file is changed. */
+static int destination(char *path,const char *initial) {
+ int c,n; char part[65]; strcpy(path,initial); n=strlen(path);
+ for(;;){
+  strcpy(status,"Destination directory: ENTER to continue, ESC to cancel"); draw();
+  memcpy(part,path,n<64?n:64); part[n<64?n:64]=0; line(21,part);
+  line(23,n>64?path+64:""); c=keyread();
+  if(c==27)return 0; if(c==13)break;
+  if(c==8){if(n>0)path[--n]=0;}
+  else if(c>=32 && c<127 && n<PATHLEN-1){path[n++]=(char)c;path[n]=0;}
+ }
+ if(n<3 || path[1]!=':' || path[2]!='\\'){strcpy(status,"Use a full destination path");return 0;}
+ return 1;
+}
+static void up(Panel *a) { int n=strlen(a->path); char *s; while(n>3 && a->path[n-1]=='\\') a->path[--n]=0; s=strrchr(a->path,'\\'); if(s && s>a->path+2) *s=0; else if(s) s[1]=0; load(a); }
+static int copyfile(const char *from,const char *to) { int in,out,n,w,ok=1; char *buf; in=open(from,O_RDONLY|O_BINARY); if(in<0)return 0; out=open(to,O_WRONLY|O_CREAT|O_EXCL|O_BINARY,S_IREAD|S_IWRITE); if(out<0){close(in);return 0;} buf=malloc(8192); if(!buf)ok=0; while(ok && (n=read(in,buf,8192))>0) { w=write(out,buf,n); if(w!=n)ok=0; } if(ok && n<0)ok=0; if(close(out))ok=0; close(in); free(buf); if(!ok)remove(to); return ok; }
+static void action(int key) { Panel *a=&p[active],*b=&p[1-active]; char from[PATHLEN],to[PATHLEN],dest[PATHLEN],prompt[80]; Entry *e; if(!a->count)return; e=&a->e[a->pos]; if(e->dir){strcpy(status,"File operations do not support directories");return;} if(!pathjoin(from,a->path,e->name)){strcpy(status,"Path too long");return;} if(key=='d') { sprintf(prompt,"Delete %s? Y/N",e->name); if(ask(prompt)){ if(remove(from))strcpy(status,"Delete failed"); else strcpy(status,"Deleted"); } } else { if(!destination(dest,b->path))return; if(!pathjoin(to,dest,e->name)){strcpy(status,"Path too long");return;} if(!stricmp(from,to)){strcpy(status,"Source and destination are the same");return;} sprintf(prompt,"%s %s? Y/N (destination shown below)",key=='c'?"Copy":"Move",e->name); strncpy(status,prompt,79);status[79]=0;draw(); {char part[65]; int n=strlen(dest); memcpy(part,dest,n<64?n:64);part[n<64?n:64]=0;line(21,part);line(23,n>64?dest+64:"");} {int c=keyread(); if(c=='y'||c=='Y'){ if(!copyfile(from,to))strcpy(status,"Copy failed (destination exists or I/O error)"); else if(key=='m' && remove(from))strcpy(status,"Copied, but source delete failed"); else strcpy(status,key=='m'?"Moved":"Copied"); }} } load(a);load(b); }
+static void gotopath(Panel *a) { char s[PATHLEN]; int n=0,c; strcpy(status,"Enter full DOS path (ESC cancels):"); draw(); put(0,23,"",80,0); for(;;){c=keyread(); if(c==27)return; if(c==13)break; if(c==8){if(n)n--;}else if(c>=32 && c<127 && n<PATHLEN-1)s[n++]=(char)c; s[n]=0;put(0,23,s,80,0);} if(n<3 || s[1]!=':' || s[2]!='\\') {strcpy(status,"Use a full path, e.g. A:\\");return;} { struct find_t f; char pat[PATHLEN]; if(!pathjoin(pat,s,"*.*")){strcpy(status,"Path too long");return;} /* Validate via chdir, then restore process directory. */ if(chdir(s)){strcpy(status,"Cannot open path");return;} if(!_getdcwd((s[0] | 32)-'a'+1,a->path,PATHLEN)){strcpy(status,"Cannot read path");return;} load(a); strcpy(status,"Path changed"); } }
+static void makedir(Panel *a) { char name[13],path[PATHLEN]; int n=0,c; strcpy(status,"New directory name (ESC cancels):"); draw(); put(0,23,"",80,0); name[0]=0; for(;;){c=keyread(); if(c==27)return; if(c==13)break; if(c==8){if(n)n--;} else if(c>=33 && c<127 && n<12 && !strchr("\\/:*?\"<>|",c))name[n++]=(char)c; name[n]=0; put(0,23,name,80,0); } if(!n || !strcmp(name,".") || !strcmp(name,"..") || !pathjoin(path,a->path,name)){strcpy(status,"Invalid name");return;} if(mkdir(path))strcpy(status,"Cannot create directory"); else {load(a);strcpy(status,"Directory created");} }
+static int sjis_lead(unsigned char c) { return (c>=0x81 && c<=0x9f)||(c>=0xe0 && c<=0xef); }
+#include "viewer.inc"
+static int ask_name(char *name) { int n=0,c; name[0]=0; strcpy(status,"Archive name (.LZH or .RAR) in other panel, ESC cancels:"); draw(); put(0,23,"",80,0); for(;;){c=keyread(); if(c==27)return 0; if(c==13)break; if(c==8){if(n)n--;} else if(c>=33 && c<127 && n<12 && !strchr("\\/:*?\"<>|",c))name[n++]=(char)c; name[n]=0; put(0,23,name,80,0); } return n>0 && strcmp(name,".") && strcmp(name,".."); }
+static void run_external(int op) { Panel *a=&p[active],*b=&p[1-active]; char source[PATHLEN],target[PATHLEN],name[13],oldcwd[PATHLEN],*tool; struct find_t found; int kind,rc,old_drive,drive; unsigned drives; if(!a->count || a->e[a->pos].dir || !pathjoin(source,a->path,a->e[a->pos].name)){strcpy(status,"Select a file");return;} if(op==3){if(!*vz_tool){strcpy(status,"VZ not found on PATH");return;} tool=vz_tool;} else if(op==2){if(!ask_name(name))return; kind=archive_kind(name); tool=kind==1?lha_tool:kind==2?rar_tool:0; if(!tool || !*tool){strcpy(status,"Unsupported format or tool not found");return;} if(!pathjoin(target,b->path,name)){strcpy(status,"Path too long");return;} if(!_dos_findfirst(target,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&found)){strcpy(status,"Archive already exists");return;} if(!ask("Create new archive in other panel? Y/N"))return;} else {kind=archive_kind(a->e[a->pos].name);tool=kind==1?lha_tool:kind==2?rar_tool:0; if(!tool || !*tool){strcpy(status,"Archive tool not found on PATH");return;} if(op==1 && !ask("Extract to other panel? Y/N"))return; }
+ old_drive=_getdrive(); drive=(b->path[0]|32)-'a'+1; oldcwd[0]=0; if(op==1 || op==2){if(!_getdcwd(drive,oldcwd,PATHLEN)){strcpy(status,"Cannot access destination drive");return;} _dos_setdrive(drive,&drives); if(chdir(b->path)){_dos_setdrive(old_drive,&drives);strcpy(status,"Cannot access destination");return;}} for(kind=0;kind<25;kind++)line(kind,""); if(op==3)rc=spawnl(P_WAIT,tool,tool,source,NULL); else if(op==2)rc=spawnl(P_WAIT,tool,tool,"a",target,source,NULL); else rc=spawnl(P_WAIT,tool,tool,op==1?"x":"l",source,NULL); if(op==1 || op==2){chdir(oldcwd);_dos_setdrive(old_drive,&drives);} if(op!=3){printf("\r\nReturn code: %d. Press any key.\r\n",rc); keyread();} if(rc==-1)strcpy(status,"Could not start external program"); else sprintf(status,"External program returned %d",rc); load(a);load(b); }
+static void position(Panel *a,int n) { if(!a->count){a->pos=a->top=0;return;} if(n<0)n=0; if(n>=a->count)n=a->count-1; a->pos=n; if(a->pos<a->top)a->top=a->pos; if(a->pos>=a->top+ROWS)a->top=a->pos-ROWS+1; }
+static void shifted_action(int k) { Panel *a=&p[active]; switch(k) { case 0: position(a,0); break; case 1: position(a,a->count-1); break; case 2: position(a,a->pos-ROWS); break; case 3: position(a,a->pos+ROWS); break; case 4: viewer(a);break; case 5: run_external(1);break; case 6: run_external(2);break; case 7: run_external(3);break; case 8: run_external(0);break; } }
+int main(void) { int c,i; char original[PATHLEN]; if(!getcwd(original,PATHLEN))original[0]=0; if(!getcwd(p[0].path,PATHLEN))strcpy(p[0].path,"A:\\"); strcpy(p[1].path,p[0].path); tools_refresh(); load(&p[0]);load(&p[1]); strcpy(status,"Ready"); for(;;){ Panel *a=&p[active]; draw(); c=keyread(); if(c>=0x300 && c<=0x309){ if(c==0x309)break; shifted_action(c-0x300); continue; } if(c==256+0x62){strcpy(status,"Select file: F5 copy, F6 move, F8 delete; F3 path; F10 quit");continue;} else if(c==256+0x63)c='r'; else if(c==256+0x64)c='g'; else if(c==256+0x65)c='u'; else if(c==256+0x66)c='c'; else if(c==256+0x67)c='m'; else if(c==256+0x68)c='n'; else if(c==256+0x69)c='d'; else if(c==256+0x6a){mode_menu();continue;} else if(c==256+0x6b)c='q'; if(c>='A'&&c<='Z')c+=32; if(c=='q')break; if(c=='t'){color_scheme=!color_scheme; strcpy(status,color_scheme?"Color: cyan":"Color: yellow");} else if(c==9)active=1-active; else if(c=='j' && a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;} else if(c=='k' && a->pos>0){a->pos--;if(a->pos<a->top)a->top--;} else if(c=='u'||c==8)up(a); else if(c=='g')gotopath(a); else if(c=='n')makedir(a); else if(c=='r'){tools_refresh();load(&p[0]);load(&p[1]);strcpy(status,"Refreshed");} else if(c==13 && a->count){if(a->e[a->pos].dir){if(!strcmp(a->e[a->pos].name,".."))up(a); else {char path[PATHLEN]; if(pathjoin(path,a->path,a->e[a->pos].name)){strcpy(a->path,path);load(a);}else strcpy(status,"Path too long");}} else viewer(a);} else if(c=='c'||c=='m'||c=='d')action(c); } for(i=0;i<25;i++)line(i,""); if(original[0])chdir(original); return 0; }
