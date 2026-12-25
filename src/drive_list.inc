@@ -10,3 +10,18 @@ static int drive_step(int selected,int count,int delta) {
  if(delta>0)return (selected+1)%count;
  return selected;
 }
+/* Map DOS INT 24h low-byte critical error codes to concise user messages. */
+static const char *harderr_text(unsigned code) {
+ switch(code & 0xFFu){
+ case 0: return "Write protected";
+ case 1: return "Unknown unit";
+ case 2: return "Drive not ready";
+ case 4: return "CRC error";
+ case 6: return "Seek error";
+ case 7: return "Unknown media";
+ case 8: return "Sector not found";
+ case 10: return "Write fault";
+ case 11: return "Read fault";
+ default: return "General drive error";
+ }
+}
