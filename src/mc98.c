@@ -185,7 +185,7 @@ static void gotopath(Panel *a) {
  panel_path(a,s);
 }
 #include "rename.inc"
-static int rename_exists(const char *path) { struct find_t f; unsigned rc=_dos_findfirst(path,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&f); if(!rc)return 1; return rc==2?0:-1; }
+static int rename_exists(const char *path) { struct find_t f; unsigned rc=_dos_findfirst(path,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&f); return rename_find_result(rc); }
 static void rename_entry(Panel *a) {
  char name[13],from[PATHLEN],to[PATHLEN],prompt[80]; int n=0,c,result; Entry *e;
  if(!a->count){strcpy(status,"Select a file or directory");return;}

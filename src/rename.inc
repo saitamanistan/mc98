@@ -1,4 +1,6 @@
 /* Portable policy for DOS 8.3 rename; filesystem operations supplied by caller. */
+/* DOS find-first reports no match as error 2 or 18. */
+static int rename_find_result(unsigned rc) { if(!rc)return 1;return (rc==2 || rc==18)?0:-1; }
 static int rename_upper(int c) { return c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c; }
 static int rename_same(const char *a, const char *b) {
  while (*a && *b && rename_upper((unsigned char)*a)==rename_upper((unsigned char)*b)) { ++a; ++b; }
