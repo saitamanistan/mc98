@@ -106,7 +106,44 @@ static int tree_next(const char *path,char *name,int *isdir) {
  return (rc==2 || rc==18)?0:-1;
 }
 #include "directory_delete.inc"
-static void action(int key) { Panel *a=&p[active],*b=&p[1-active]; char from[PATHLEN],to[PATHLEN],dest[PATHLEN],prompt[80]; Entry *e; if(!a->count)return; e=&a->e[a->pos]; if(e->dir && key!='d'){strcpy(status,"Copy/move do not support directories");return;} if(e->dir && !strcmp(e->name,"..")){strcpy(status,"Cannot delete parent directory");return;} if(!pathjoin(from,a->path,e->name)){strcpy(status,"Path too long");return;} if(key=='d') { sprintf(prompt,e->dir?"Delete %s and contents? Y/N":"Delete %s? Y/N",e->name); if(ask(prompt)){ if(e->dir ? delete_directory_tree(from,0) : remove(from))strcpy(status,"Delete failed; contents may be partially deleted"); else strcpy(status,"Deleted"); } } else { if(!destination(dest,b->path))return; if(!pathjoin(to,dest,e->name)){strcpy(status,"Path too long");return;} if(!stricmp(from,to)){strcpy(status,"Source and destination are the same");return;} sprintf(prompt,"%s %s? Y/N (destination shown below)",key=='c'?"Copy":"Move",e->name); strncpy(status,prompt,79);status[79]=0;draw(); {char part[65]; int n=strlen(dest); memcpy(part,dest,n<64?n:64);part[n<64?n:64]=0;line(21,part);line(23,n>64?dest+64:"");} {int c=keyread(); if(c=='y'||c=='Y'){ if(!copyfile(from,to))strcpy(status,"Copy failed (destination exists or I/O error)"); else if(key=='m' && remove(from))strcpy(status,"Copied, but source delete failed"); else strcpy(status,key=='m'?"Moved":"Copied"); }} } load(a);load(b); }
+typedef struct { struct find_t found; } CopyIterator;
+static int copy_tree_join(char *out,const char *base,const char *name) { return pathjoin(out,base,name); }
+static int copy_tree_mkdir(const char *path) { return mkdir(path); }
+static int copy_tree_file(const char *from,const char *to) { return !copyfile(from,to); }
+static int copy_tree_next(CopyIterator *it,const char *path,int first,char *name,int *isdir) {
+ char pat[PATHLEN]; unsigned rc;
+ if(first){if(!pathjoin(pat,path,"*.*"))return -1; rc=_dos_findfirst(pat,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&it->found);}
+ else rc=_dos_findnext(&it->found);
+ while(!rc) {
+  if(strcmp(it->found.name,".") && strcmp(it->found.name,"..")){strcpy(name,it->found.name);*isdir=(it->found.attrib & DIRBIT)!=0;return 1;}
+  rc=_dos_findnext(&it->found);
+ }
+ return (rc==2 || rc==18)?0:-1;
+}
+#include "directory_copy.inc"
+static void action(int key) {
+ Panel *a=&p[active],*b=&p[1-active]; char from[PATHLEN],to[PATHLEN],dest[PATHLEN],prompt[80]; Entry *e; int result;
+ if(!a->count)return; e=&a->e[a->pos];
+ if(e->dir && !strcmp(e->name,"..")){strcpy(status,"Cannot operate on parent directory");return;}
+ if(!pathjoin(from,a->path,e->name)){strcpy(status,"Path too long");return;}
+ if(key=='d') {
+  sprintf(prompt,e->dir?"Delete %s and contents? Y/N":"Delete %s? Y/N",e->name);
+  if(ask(prompt)){if(e->dir ? delete_directory_tree(from,0) : remove(from))strcpy(status,"Delete failed; contents may be partially deleted");else strcpy(status,"Deleted");}
+ } else {
+  if(!destination(dest,b->path))return;
+  if(e->dir && !tree_absolute_path(dest)){strcpy(status,"Directory destination must be an absolute 8.3 path");return;}
+  if(!pathjoin(to,dest,e->name)){strcpy(status,"Path too long");return;}
+  if(!stricmp(from,to) || (e->dir && tree_same_or_child(from,to))){strcpy(status,"Cannot use source or its descendant as destination");return;}
+  sprintf(prompt,"%s %s? Y/N (destination shown below)",key=='c'?"Copy":"Move",e->name);
+  strncpy(status,prompt,79);status[79]=0;draw();
+  {char part[65];int n=strlen(dest);memcpy(part,dest,n<64?n:64);part[n<64?n:64]=0;line(21,part);line(23,n>64?dest+64:"");}
+  {int answer=keyread(); if(answer=='y' || answer=='Y') {
+   if(e->dir){result=transfer_directory_tree(from,to,key=='m');if(result==1)strcpy(status,"Copy failed; partial destination may remain");else if(result==2)strcpy(status,"Copied; source deletion incomplete");else strcpy(status,key=='m'?"Moved":"Copied");}
+   else if(!copyfile(from,to))strcpy(status,"Copy failed (destination exists or I/O error)");else if(key=='m' && remove(from))strcpy(status,"Copied, but source delete failed");else strcpy(status,key=='m'?"Moved":"Copied");
+  }}
+ }
+ load(a);load(b);
+}
 static void gotopath(Panel *a) { char s[PATHLEN]; int n=0,c; strcpy(status,"Enter full DOS path (ESC cancels):"); draw(); put(0,23,"",80,0); for(;;){c=keyread(); if(c==27)return; if(c==13)break; if(c==8){if(n)n--;}else if(c>=32 && c<127 && n<PATHLEN-1)s[n++]=(char)c; s[n]=0;put(0,23,s,80,0);} if(n<3 || s[1]!=':' || s[2]!='\\') {strcpy(status,"Use a full path, e.g. A:\\");return;} { struct find_t f; char pat[PATHLEN]; if(!pathjoin(pat,s,"*.*")){strcpy(status,"Path too long");return;} /* Validate via chdir, then restore process directory. */ if(chdir(s)){strcpy(status,"Cannot open path");return;} if(!_getdcwd((s[0] | 32)-'a'+1,a->path,PATHLEN)){strcpy(status,"Cannot read path");return;} load(a); strcpy(status,"Path changed"); } }
 static void makedir(Panel *a) { char name[13],path[PATHLEN]; int n=0,c; strcpy(status,"New directory name (ESC cancels):"); draw(); put(0,23,"",80,0); name[0]=0; for(;;){c=keyread(); if(c==27)return; if(c==13)break; if(c==8){if(n)n--;} else if(c>=33 && c<127 && n<12 && !strchr("\\/:*?\"<>|",c))name[n++]=(char)c; name[n]=0; put(0,23,name,80,0); } if(!n || !strcmp(name,".") || !strcmp(name,"..") || !pathjoin(path,a->path,name)){strcpy(status,"Invalid name");return;} if(mkdir(path))strcpy(status,"Cannot create directory"); else {load(a);strcpy(status,"Directory created");} }
 static int sjis_lead(unsigned char c) { return (c>=0x81 && c<=0x9f)||(c>=0xe0 && c<=0xef); }

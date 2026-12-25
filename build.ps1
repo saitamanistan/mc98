@@ -5,4 +5,4 @@ $env:WATCOM = $Watcom
 $env:PATH = "$(Join-Path $Watcom 'binnt64');$(Join-Path $Watcom 'binnt');$env:PATH"
 $env:INCLUDE = Join-Path $Watcom 'h'
 Push-Location $PSScriptRoot
-try { & wcl -q '-bt=dos' -ms '-fe=MC98.EXE' src\mc98.c; if ($LASTEXITCODE -ne 0) { throw "wcl failed: $LASTEXITCODE" } } finally { Pop-Location }
+try { & wcl -q '-bt=dos' -ms -k16384 '-fe=MC98.EXE' src\mc98.c; if ($LASTEXITCODE -ne 0) { throw "wcl failed: $LASTEXITCODE" } } finally { Pop-Location }
