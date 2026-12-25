@@ -66,7 +66,7 @@ static void draw(void) {
   }
  }
  line(22,status); color(0,22,80,0xC1);
- line(23,(p[0].truncated || p[1].truncated)?"WARNING: list limited to 200 entries":"ENTER: open/view  TAB: panel  F9: mode  S: sort  T: color");
+ line(23,(p[0].truncated || p[1].truncated)?"WARNING: list limited to 200 entries":"ENTER: open/view  TAB: panel  V: drives  S: sort  T: color");
  functionbar(shift_state);
 }
 static void mode_menu(void) {
@@ -83,7 +83,7 @@ static void help_screen(void) {
  line(3,"UP/DOWN or J/K: select    TAB: switch panel    ENTER: open/view");
  line(4,"F1 Help  F2 Refresh  F3 Path  F4 or Backspace: parent directory");
  line(5,"F5 Copy  F6 Move  F7 Make directory  F8 Delete  F9 Display mode");
- line(6,"F10 or Q: quit    T: change color");
+ line(6,"V: drive list    F10 or Q: quit    T: change color");
  line(8,"SHIFT F1-F4: top/end/page    SHIFT F5: viewer");
  line(9,"SHIFT F6-F9: external archive and editor tools when available");
  line(11,"Viewer: UP/DOWN scroll, SPACE/B page, / search, N next, Q exit");
@@ -160,6 +160,7 @@ static void action(int key) {
  load(a);load(b);
 }
 #include "path_input.inc"
+#include "drive_list.inc"
 /* Change a panel path without leaving DOS's per-drive working directory changed. */
 static int panel_path(Panel *a,const char *path) {
  char saved[PATHLEN],resolved[PATHLEN]; int drive;
@@ -183,6 +184,26 @@ static void gotopath(Panel *a) {
  }
  if(!normalize_path_input(s,sizeof(s))){strcpy(status,"Use a drive letter or full DOS path");return;}
  panel_path(a,s);
+}
+static int drive_probe(int drive) {
+ union REGS in,out;memset(&in,0,sizeof(in));in.x.ax=0x4408;in.h.bl=(unsigned char)drive;int86(0x21,&in,&out);
+ return drive_probe_result(out.x.cflag!=0,out.x.ax);
+}
+static void drive_menu(Panel *a) {
+ char names[26],state[26],label[40],target[4]="A:\\";int i,count=0,selected=0,top=0,c;
+ for(i=1;i<=26;i++){int result=drive_probe(i);if(result){names[count]=(char)('A'+i-1);state[count]=(char)result;if((a->path[0]|32)==('a'+i-1))selected=count;count++;}}
+ if(!count){strcpy(status,"No DOS drive candidates");return;}
+ for(;;){
+  if(selected<top)top=selected;if(selected>=top+16)top=selected-15;
+  draw();put(22,2," Select DOS drive ",36,1);
+  for(i=0;i<16;i++){
+   if(top+i<count)sprintf(label," %c:  %s",names[top+i],state[top+i]==1?"detected":"unknown (?)");else label[0]=0;
+   put(22,3+i,label,36,top+i==selected);
+  }
+  line(23,"UP/DOWN: select  ENTER: open root  ESC: cancel  ?: uncertain");
+  c=keyread();if(c==27)return;if(c==13){target[0]=names[selected];panel_path(a,target);return;}
+  if(c=='j'||c=='J')selected=drive_step(selected,count,1);else if(c=='k'||c=='K')selected=drive_step(selected,count,-1);
+ }
 }
 #include "rename.inc"
 static int rename_exists(const char *path) { struct find_t f; unsigned rc=_dos_findfirst(path,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&f); return rename_find_result(rc); }
@@ -208,4 +229,4 @@ static void run_external(int op) { Panel *a=&p[active],*b=&p[1-active]; char sou
  old_drive=_getdrive(); drive=(b->path[0]|32)-'a'+1; oldcwd[0]=0; if(op==1 || op==2){if(!_getdcwd(drive,oldcwd,PATHLEN)){strcpy(status,"Cannot access destination drive");return;} _dos_setdrive(drive,&drives); if(chdir(b->path)){_dos_setdrive(old_drive,&drives);strcpy(status,"Cannot access destination");return;}} for(kind=0;kind<25;kind++)line(kind,""); if(op==3)rc=spawnl(P_WAIT,tool,tool,source,NULL); else if(op==2)rc=spawnl(P_WAIT,tool,tool,"a",target,source,NULL); else rc=spawnl(P_WAIT,tool,tool,op==1?"x":"l",source,NULL); if(op==1 || op==2){chdir(oldcwd);_dos_setdrive(old_drive,&drives);} if(op!=3){printf("\r\nReturn code: %d. Press any key.\r\n",rc); keyread();} if(rc==-1)strcpy(status,"Could not start external program"); else sprintf(status,"External program returned %d",rc); load(a);load(b); }
 static void position(Panel *a,int n) { if(!a->count){a->pos=a->top=0;return;} if(n<0)n=0; if(n>=a->count)n=a->count-1; a->pos=n; if(a->pos<a->top)a->top=a->pos; if(a->pos>=a->top+ROWS)a->top=a->pos-ROWS+1; }
 static void shifted_action(int k) { Panel *a=&p[active]; switch(k) { case 0: position(a,0); break; case 1: position(a,a->count-1); break; case 2: position(a,a->pos-ROWS); break; case 3: position(a,a->pos+ROWS); break; case 4: viewer(a);break; case 5: run_external(1);break; case 6: run_external(2);break; case 7: run_external(3);break; case 8: run_external(0);break; } }
-int main(void) { int c; char original[PATHLEN]; save_screen(SCREEN,ATTR,saved_screen,saved_attributes); if(!getcwd(original,PATHLEN))original[0]=0; if(!getcwd(p[0].path,PATHLEN))strcpy(p[0].path,"A:\\"); strcpy(p[1].path,p[0].path); tools_refresh(); load(&p[0]);load(&p[1]); strcpy(status,"Ready"); for(;;){ Panel *a=&p[active]; draw(); c=keyread(); if(c>=0x300 && c<=0x309){ if(c==0x309){if(ask("Exit MC98? Y/N"))break;continue;} shifted_action(c-0x300); continue; } if(c==256+0x62){help_screen();continue;} else if(c==256+0x63)c='r'; else if(c==256+0x64)c='g'; else if(c==256+0x65)c='u'; else if(c==256+0x66)c='c'; else if(c==256+0x67)c='m'; else if(c==256+0x68)c='n'; else if(c==256+0x69)c='d'; else if(c==256+0x6a){mode_menu();continue;} else if(c==256+0x6b)c='q'; if(c>='A'&&c<='Z')c+=32; if(c=='q'){if(ask("Exit MC98? Y/N"))break;continue;} if(c=='s'){static const char *names[]={"Name ascending","Name descending","Size ascending","Size descending","Date ascending","Date descending"};a->sort_mode=(a->sort_mode+1)%6;sort_entries(a->e,a->count,a->sort_mode);a->pos=a->top=0;strcpy(status,names[a->sort_mode]);} else if(c=='t'){color_scheme=!color_scheme; strcpy(status,color_scheme?"Color: cyan":"Color: yellow");} else if(c==9)active=1-active; else if(c=='j' && a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;} else if(c=='k' && a->pos>0){a->pos--;if(a->pos<a->top)a->top--;} else if(c=='u'||c==8)up(a); else if(c=='g')gotopath(a); else if(c=='n')makedir(a); else if(c=='e')rename_entry(a); else if(c=='r'){tools_refresh();load(&p[0]);load(&p[1]);strcpy(status,"Refreshed");} else if(c==13 && a->count){if(a->e[a->pos].dir){if(!strcmp(a->e[a->pos].name,".."))up(a); else {char path[PATHLEN]; if(pathjoin(path,a->path,a->e[a->pos].name)){strcpy(a->path,path);load(a);}else strcpy(status,"Path too long");}} else viewer(a);} else if(c=='c'||c=='m'||c=='d')action(c); } if(original[0])chdir(original); restore_screen(SCREEN,ATTR,saved_screen,saved_attributes); return 0; }
+int main(void) { int c; char original[PATHLEN]; save_screen(SCREEN,ATTR,saved_screen,saved_attributes); if(!getcwd(original,PATHLEN))original[0]=0; if(!getcwd(p[0].path,PATHLEN))strcpy(p[0].path,"A:\\"); strcpy(p[1].path,p[0].path); tools_refresh(); load(&p[0]);load(&p[1]); strcpy(status,"Ready"); for(;;){ Panel *a=&p[active]; draw(); c=keyread(); if(c>=0x300 && c<=0x309){ if(c==0x309){if(ask("Exit MC98? Y/N"))break;continue;} shifted_action(c-0x300); continue; } if(c==256+0x62){help_screen();continue;} else if(c==256+0x63)c='r'; else if(c==256+0x64)c='g'; else if(c==256+0x65)c='u'; else if(c==256+0x66)c='c'; else if(c==256+0x67)c='m'; else if(c==256+0x68)c='n'; else if(c==256+0x69)c='d'; else if(c==256+0x6a){mode_menu();continue;} else if(c==256+0x6b)c='q'; if(c>='A'&&c<='Z')c+=32; if(c=='q'){if(ask("Exit MC98? Y/N"))break;continue;} if(c=='s'){static const char *names[]={"Name ascending","Name descending","Size ascending","Size descending","Date ascending","Date descending"};a->sort_mode=(a->sort_mode+1)%6;sort_entries(a->e,a->count,a->sort_mode);a->pos=a->top=0;strcpy(status,names[a->sort_mode]);} else if(c=='t'){color_scheme=!color_scheme; strcpy(status,color_scheme?"Color: cyan":"Color: yellow");} else if(c==9)active=1-active; else if(c=='j' && a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;} else if(c=='k' && a->pos>0){a->pos--;if(a->pos<a->top)a->top--;} else if(c=='u'||c==8)up(a); else if(c=='g')gotopath(a); else if(c=='v')drive_menu(a); else if(c=='n')makedir(a); else if(c=='e')rename_entry(a); else if(c=='r'){tools_refresh();load(&p[0]);load(&p[1]);strcpy(status,"Refreshed");} else if(c==13 && a->count){if(a->e[a->pos].dir){if(!strcmp(a->e[a->pos].name,".."))up(a); else {char path[PATHLEN]; if(pathjoin(path,a->path,a->e[a->pos].name)){strcpy(a->path,path);load(a);}else strcpy(status,"Path too long");}} else viewer(a);} else if(c=='c'||c=='m'||c=='d')action(c); } if(original[0])chdir(original); restore_screen(SCREEN,ATTR,saved_screen,saved_attributes); return 0; }
