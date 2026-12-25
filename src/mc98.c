@@ -8,6 +8,7 @@
 #include <io.h>
 #include <sys/stat.h>
 #include <process.h>
+#include <errno.h>
 #define LIMIT 200
 #define ROWS 16
 #define PATHLEN 128
@@ -104,7 +105,27 @@ static int destination(char *path,const char *initial) {
  return 1;
 }
 static void up(Panel *a) { int n=strlen(a->path); char *s; while(n>3 && a->path[n-1]=='\\') a->path[--n]=0; s=strrchr(a->path,'\\'); if(s && s>a->path+2) *s=0; else if(s) s[1]=0; load(a); }
-static int copyfile(const char *from,const char *to) { int in,out,n,w,ok=1; char *buf; in=open(from,O_RDONLY|O_BINARY); if(in<0)return 0; out=open(to,O_WRONLY|O_CREAT|O_EXCL|O_BINARY,S_IREAD|S_IWRITE); if(out<0){close(in);return 0;} buf=malloc(8192); if(!buf)ok=0; while(ok && (n=read(in,buf,8192))>0) { w=write(out,buf,n); if(w!=n)ok=0; } if(ok && n<0)ok=0; if(close(out))ok=0; close(in); free(buf); if(!ok)remove(to); return ok; }
+#include "file_copy.inc"
+static CopyResult last_copy_error;
+static int file_open_source(const char *path,void *context) { (void)context;return open(path,O_RDONLY|O_BINARY); }
+static int file_create_dest(const char *path,void *context) { (void)context;return open(path,O_WRONLY|O_CREAT|O_EXCL|O_BINARY,S_IREAD|S_IWRITE); }
+static int file_read_data(int fd,char *data,int size,void *context) { (void)context;return read(fd,data,size); }
+static int file_write_data(int fd,const char *data,int size,void *context) { (void)context;return write(fd,data,size); }
+static int file_close(int fd,void *context) { (void)context;return close(fd); }
+static int file_remove(const char *path,void *context) { (void)context;return remove(path); }
+static int copyfile(const char *from,const char *to) {
+ CopyOps ops;char *buffer=malloc(8192);
+ if(!buffer){last_copy_error.stage=6;last_copy_error.error=ENOMEM;last_copy_error.cleanup=0;return 0;}
+ ops.open_source=file_open_source;ops.create_dest=file_create_dest;ops.read_data=file_read_data;ops.write_data=file_write_data;ops.close_file=file_close;ops.remove_dest=file_remove;ops.context=0;
+ last_copy_error=copy_stream(from,to,buffer,8192,&ops);free(buffer);return last_copy_error.stage==0;
+}
+static void copy_failure_message(int tree) {
+ static const char *stages[]={"","source open","target create","read","write","close","memory"};
+ const char *suffix=tree?"; partial tree may remain":last_copy_error.cleanup==1?"; partial file removed":last_copy_error.cleanup==2?"; partial file may remain":"";
+ int stage=last_copy_error.stage;
+ if(stage<1 || stage>6){strcpy(status,"Copy failed; partial tree may remain");return;}
+ sprintf(status,"Copy %s: %s%s",stages[stage],copy_error_text(last_copy_error.error),suffix);
+}
 #define TREE_DEPTH_LIMIT 16
 static int tree_join(char *out,const char *base,const char *name) { return pathjoin(out,base,name); }
 static int tree_remove_file(const char *path) { return remove(path); }
@@ -143,7 +164,10 @@ static void action(int key) {
  if(!pathjoin(from,a->path,e->name)){strcpy(status,"Path too long");return;}
  if(key=='d') {
   sprintf(prompt,e->dir?"Delete %s and contents? Y/N":"Delete %s? Y/N",e->name);
-  if(ask(prompt)){if(e->dir ? delete_directory_tree(from,0) : remove(from))strcpy(status,"Delete failed; contents may be partially deleted");else strcpy(status,"Deleted");}
+  if(ask(prompt)){
+   if(e->dir){if(delete_directory_tree(from,0))strcpy(status,"Delete failed; contents may be partially deleted");else strcpy(status,"Deleted");}
+   else {errno=0;if(remove(from))sprintf(status,"Delete: %s",copy_error_text(errno));else strcpy(status,"Deleted");}
+  }
  } else {
   if(!destination(dest,b->path))return;
   if(e->dir && !tree_absolute_path(dest)){strcpy(status,"Directory destination must be an absolute 8.3 path");return;}
@@ -153,8 +177,8 @@ static void action(int key) {
   strncpy(status,prompt,79);status[79]=0;draw();
   {char part[65];int n=strlen(dest);memcpy(part,dest,n<64?n:64);part[n<64?n:64]=0;line(21,part);line(23,n>64?dest+64:"");}
   {int answer=keyread(); if(answer=='y' || answer=='Y') {
-   if(e->dir){result=transfer_directory_tree(from,to,key=='m');if(result==1)strcpy(status,"Copy failed; partial destination may remain");else if(result==2)strcpy(status,"Copied; source deletion incomplete");else strcpy(status,key=='m'?"Moved":"Copied");}
-   else if(!copyfile(from,to))strcpy(status,"Copy failed (destination exists or I/O error)");else if(key=='m' && remove(from))strcpy(status,"Copied, but source delete failed");else strcpy(status,key=='m'?"Moved":"Copied");
+   if(e->dir){last_copy_error.stage=0;result=transfer_directory_tree(from,to,key=='m');if(result==1)copy_failure_message(1);else if(result==2)strcpy(status,"Copied; source deletion incomplete");else strcpy(status,key=='m'?"Moved":"Copied");}
+   else if(!copyfile(from,to))copy_failure_message(0);else if(key=='m' && remove(from))sprintf(status,"Copied; source delete: %s",copy_error_text(errno));else strcpy(status,key=='m'?"Moved":"Copied");
   }}
  }
  load(a);load(b);
@@ -196,8 +220,8 @@ static void rename_entry(Panel *a) {
  if(rename_same(e->name,name)){strcpy(status,"Source and destination are the same");return;}
  if(!pathjoin(from,a->path,e->name)||!pathjoin(to,a->path,name)){strcpy(status,"Path too long");return;}
  sprintf(prompt,"Rename %s to %s? Y/N",e->name,name); if(!ask(prompt))return;
- result=rename_checked(e->name,name,from,to,rename_exists,rename);
- if(result==0)strcpy(status,"Renamed"); else if(result==3)strcpy(status,"Destination already exists"); else if(result==4)strcpy(status,"Cannot check destination"); else strcpy(status,"Rename failed (access denied or I/O error)");
+ errno=0;result=rename_checked(e->name,name,from,to,rename_exists,rename);
+ if(result==0)strcpy(status,"Renamed"); else if(result==3)strcpy(status,"Destination already exists"); else if(result==4)strcpy(status,"Cannot check destination"); else sprintf(status,"Rename: %s",copy_error_text(errno));
  load(&p[0]); load(&p[1]);
 }
 static void makedir(Panel *a) { char name[13],path[PATHLEN]; int n=0,c; strcpy(status,"New directory name (ESC cancels):"); draw(); put(0,23,"",80,0); name[0]=0; for(;;){c=keyread(); if(c==27)return; if(c==13)break; if(c==8){if(n)n--;} else if(c>=33 && c<127 && n<12 && !strchr("\\/:*?\"<>|",c))name[n++]=(char)c; name[n]=0; put(0,23,name,80,0); } if(!n || !strcmp(name,".") || !strcmp(name,"..") || !pathjoin(path,a->path,name)){strcpy(status,"Invalid name");return;} if(mkdir(path))strcpy(status,"Cannot create directory"); else {load(a);strcpy(status,"Directory created");} }
