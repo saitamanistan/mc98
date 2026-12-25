@@ -118,23 +118,60 @@ static void help_screen(void) {
  line(11,"Viewer: UP/DOWN scroll, SPACE/B page, / search, N next, Q exit");
  line(23,"Press any key to return"); keyread();
 }
-/* Edit the destination directory before any file is changed. */
+static void popup_frame(int px,int py,int pw,int ph,const char *title) {
+ int r,k,tlen=(int)strlen(title),tx;
+ for(k=0;k<pw;k++){
+  SCREEN[py*80+px+k]=(k==0)?0x9C:((k==pw-1)?0x9D:0x95); ATTR[py*80+px+k]=0xA1;
+  SCREEN[(py+ph-1)*80+px+k]=(k==0)?0x9E:((k==pw-1)?0x9F:0x95); ATTR[(py+ph-1)*80+px+k]=0xA1;
+ }
+ for(r=py+1;r<py+ph-1;r++){
+  SCREEN[r*80+px]=0x96; ATTR[r*80+px]=0xA1;
+  SCREEN[r*80+px+pw-1]=0x96; ATTR[r*80+px+pw-1]=0xA1;
+  put(px+1,r,"",pw-2,0);
+ }
+ if(tlen>0 && tlen+2<=pw){
+  tx=px+(pw-tlen)/2;
+  put(tx,py,title,tlen,0);
+  color(tx,py,tlen,0xC5);
+ }
+}
+/* Edit the destination directory in a bordered popup over the panels. */
 static int destination(char *path,const char *initial) {
- int c,n; char part[65]; strcpy(path,initial); n=strlen(path);
+ int c,n,px=6,py=9,pw=68,view_start; char show[65]; strcpy(path,initial); n=(int)strlen(path);
+ strcpy(status,"Destination: ENTER to continue, ESC to cancel"); draw();
+ popup_frame(px,py,pw,5," Destination directory ");
+ put(px+2,py+1,"Enter full path (ESC cancels):",pw-4,0);
+ color(px+2,py+1,pw-4,0xA1);
  cursor_show();
  for(;;){
-  strcpy(status,"Destination directory: ENTER to continue, ESC to cancel"); draw();
-  memcpy(part,path,n<64?n:64); part[n<64?n:64]=0; line(21,part);
-  line(23,n>64?path+64:"");
-  if(n>64)cursor_move(n-64,23); else cursor_move(n,21);
+  view_start=n>62?n-62:0;
+  strcpy(show,path+view_start);
+  put(px+2,py+2,show,64,0);
+  color(px+2,py+2,64,0xE1);
+  cursor_move(px+2+(n-view_start),py+2);
   c=keyread();
-  if(c==27){cursor_hide();return 0;} if(c==13)break;
+  if(c==27){cursor_hide();return 0;}
+  if(c==13)break;
   if(c==8){if(n>0)path[--n]=0;}
   else if(c>=32 && c<127 && n<PATHLEN-1){path[n++]=(char)c;path[n]=0;}
  }
  cursor_hide();
  if(n<3 || path[1]!=':' || path[2]!='\\'){strcpy(status,"Use a full destination path");return 0;}
  return 1;
+}
+static int confirm_dest_popup(const char *prompt,const char *dest) {
+ int px=6,py=9,pw=68,answer,start;
+ draw();
+ popup_frame(px,py,pw,5," Confirm ");
+ put(px+2,py+1,prompt,pw-4,0);
+ color(px+2,py+1,pw-4,0xC1);
+ start=(int)strlen(dest)>64?(int)strlen(dest)-64:0;
+ put(px+2,py+2,dest+start,64,0);
+ color(px+2,py+2,64,0xE1);
+ line(23,"Y: confirm    N / ESC: cancel");
+ color(0,23,80,0xE1);
+ answer=keyread();
+ return confirm_yes(answer);
 }
 static void up(Panel *a) { int n=strlen(a->path); char *s; while(n>3 && dos_ends_with_separator(a->path)) a->path[--n]=0; s=(char *)dos_last_separator(a->path); if(s && s>a->path+2) *s=0; else if(s) s[1]=0; load(a); }
 #include "file_copy.inc"
@@ -203,17 +240,25 @@ static int batch_operation(Entry *entry,void *opaque) {
  return 1;
 }
 static void batch_results(Panel *a,BatchTotals totals) {
- int i=0,row,c;char buf[80];
+ int i=0,row,c,px=10,py=3,pw=60,ph=19;char buf[58];
  do {
-  int next=batch_next_page(a->e,a->count,i,16),at=i;
-  for(row=0;row<25;row++)line(row,"");
-  sprintf(buf,"Batch results: %d succeeded, %d failed",totals.ok,totals.failed);line(1,buf);
-  row=3;
-  while(at<next && row<19){Entry *e=&a->e[at++];if(!e->marked || !strcmp(e->name,".."))continue;
-   sprintf(buf,"%-12s  %s",e->name,e->batch_result==1?"OK":e->batch_result==3?"COPIED; SOURCE DELETE FAILED":"FAILED; PARTIAL RESULT POSSIBLE");line(row++,buf);
+  int next=batch_next_page(a->e,a->count,i,14),at=i;
+  draw();
+  popup_frame(px,py,pw,ph," Batch results ");
+  sprintf(buf,"%d succeeded, %d failed",totals.ok,totals.failed);
+  put(px+2,py+1,buf,pw-4,0);
+  color(px+2,py+1,pw-4,totals.failed?0xC1:0xA1);
+  row=py+3;
+  while(at<next && row<py+ph-2){
+   Entry *e=&a->e[at++];if(!e->marked || !strcmp(e->name,".."))continue;
+   sprintf(buf,"%-12s  %s",e->name,e->batch_result==1?"OK":e->batch_result==3?"COPIED; SRC DEL FAIL":"FAILED; PARTIAL?");
+   put(px+2,row,buf,pw-4,0);
+   color(px+2,row,pw-4,e->batch_result==1?0xE1:0xC1);
+   row++;
   }
-  line(23,next<a->count?"ENTER/SPACE: next page    Q/ESC: close":"Q/ESC: close results");
-  c=keyread();if(c==27 || c=='q' || c=='Q')break;
+  put(px+2,py+ph-2,next<a->count?"ENTER/SPACE: next  Q/ESC: close":"ENTER/Q/ESC: close",pw-4,0);
+  color(px+2,py+ph-2,pw-4,0xA1);
+  c=keyread();if(c==27 || c=='q' || c=='Q' || (next>=a->count && (c==13 || c==' ')))break;
   if(next<a->count && (c==13 || c==' '))i=next;
  } while(1);
 }
@@ -227,14 +272,13 @@ static void batch_action(int key,Panel *a,Panel *b) {
  if(key=='d')sprintf(prompt,"Delete %d marked entries and their contents? Y/N",count);
  else sprintf(prompt,"%s %d marked entries? Y/N",key=='c'?"Copy":"Move",count);
  if(key=='d'){if(!ask(prompt))return;}
- else {int n=strlen(dest),answer;char part[65];strncpy(status,prompt,79);status[79]=0;draw();
-  memcpy(part,dest,n<64?n:64);part[n<64?n:64]=0;line(21,part);line(23,n>64?dest+64:"");
-  answer=keyread();if(!confirm_yes(answer))return;
- }
+ else if(!confirm_dest_popup(prompt,dest))return;
  ctx.source=a;ctx.destination=key=='d'?0:dest;ctx.key=key;
  totals=batch_apply(a->e,a->count,batch_operation,&ctx);
- batch_results(a,totals);load(a);load(b);
- sprintf(status,"Batch: %d succeeded, %d failed",totals.ok,totals.failed);
+ if(totals.failed>0)batch_results(a,totals);
+ load(a);load(b);
+ if(totals.failed>0)sprintf(status,"Batch: %d succeeded, %d failed",totals.ok,totals.failed);
+ else sprintf(status,"%s %d entries",key=='c'?"Copied":key=='m'?"Moved":"Deleted",totals.ok);
 }
 static void action(int key) {
  Panel *a=&p[active],*b=&p[1-active]; char from[PATHLEN],to[PATHLEN],dest[PATHLEN],prompt[80]; Entry *e; int result;
@@ -252,13 +296,11 @@ static void action(int key) {
   if(e->dir && !tree_absolute_path(dest)){strcpy(status,"Directory destination must be an absolute 8.3 path");return;}
   if(!pathjoin(to,dest,e->name)){strcpy(status,"Path too long");return;}
   if(!stricmp(from,to) || (e->dir && tree_same_or_child(from,to))){strcpy(status,"Cannot use source or its descendant as destination");return;}
-  sprintf(prompt,"%s %s? Y/N (destination shown below)",key=='c'?"Copy":"Move",e->name);
-  strncpy(status,prompt,79);status[79]=0;draw();
-  {char part[65];int n=strlen(dest);memcpy(part,dest,n<64?n:64);part[n<64?n:64]=0;line(21,part);line(23,n>64?dest+64:"");}
-  {int answer=keyread(); if(answer=='y' || answer=='Y') {
+  sprintf(prompt,"%s %s? Y/N",key=='c'?"Copy":"Move",e->name);
+  if(confirm_dest_popup(prompt,dest)) {
    if(e->dir){last_copy_error.stage=0;result=transfer_directory_tree(from,to,key=='m');if(result==1)copy_failure_message(1);else if(result==2)strcpy(status,"Copied; source deletion incomplete");else strcpy(status,key=='m'?"Moved":"Copied");}
    else if(!copyfile(from,to))copy_failure_message(0);else if(key=='m' && remove(from))sprintf(status,"Copied; source delete: %s",copy_error_text(errno));else strcpy(status,key=='m'?"Moved":"Copied");
-  }}
+  }
  }
  load(a);load(b);
 }
