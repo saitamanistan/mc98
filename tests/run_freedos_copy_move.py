@@ -22,6 +22,16 @@ def open_app(dos):
     dos.wait('SRC')
 
 
+def select_keys(dos, name):
+    screen = dos.screen()
+    for index in range(16):
+        row = screen[(5 + index) * 80:(5 + index) * 80 + 40]
+        fields = row[1:39].split()
+        if fields and fields[0] == name:
+            return 'j' * index
+    raise AssertionError('entry not visible: ' + name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--clean-bios', required=True, type=Path)
@@ -44,15 +54,14 @@ def main():
         dos.command('COPY SAMPLE.TXT ' + deep + '\\DEEP.TXT')
         expect_marker(dos, 'IF EXIST ' + deep + '\\DEEP.TXT ECHO DEEP_SOURCE', 'DEEP_SOURCE')
         expect_marker(dos, 'IF EXIST SRC\\SUB\\CHILD.TXT ECHO SOURCE_OK', 'SOURCE_OK')
-        # SRC is the eighth root entry in the fixture (index 7).
         open_app(dos)
-        dos.command('jjjjjjjcDEST')
+        dos.command(select_keys(dos, 'SRC') + 'cDEST')
         dos.command('nq')
         dos.wait('A:\\>')
         expect_marker(dos, 'IF NOT EXIST DEST\\SRC\\SUB\\CHILD.TXT ECHO CANCEL_OK', 'CANCEL_OK')
         expect_marker(dos, 'IF EXIST SRC\\SUB\\CHILD.TXT ECHO CANCEL_SOURCE', 'CANCEL_SOURCE')
         open_app(dos)
-        dos.command('jjjjjjjcDEST')
+        dos.command(select_keys(dos, 'SRC') + 'cDEST')
         dos.command('yq')
         dos.wait('A:\\>')
         expect_marker(dos, 'IF EXIST DEST\\SRC\\SUB\\CHILD.TXT ECHO COPY_OK', 'COPY_OK')
@@ -68,7 +77,7 @@ def main():
         # Change the source first, so checking the old target detects an overwrite.
         dos.command('ECHO changed > SRC\\SUB\\CHILD.TXT')
         open_app(dos)
-        dos.command('jjjjjjjcDEST')
+        dos.command(select_keys(dos, 'SRC') + 'cDEST')
         dos.command('yq')
         dos.wait('A:\\>')
         expect_marker(dos, 'IF EXIST DEST\\SRC\\SUB\\CHILD.TXT ECHO COLLISION_OK', 'COLLISION_OK')
@@ -77,13 +86,13 @@ def main():
             raise AssertionError('existing destination was overwritten')
         # The descendant path must be rejected before confirmation.
         open_app(dos)
-        dos.command('jjjjjjjcSRC\\SUB')
+        dos.command(select_keys(dos, 'SRC') + 'cSRC\\SUB')
         dos.wait('Cannot use source or its descendant as destination')
         dos.command('q')
         dos.wait('A:\\>')
         # Move the original to a different destination; copy must complete first.
         open_app(dos)
-        dos.command('jjjjjjjmMOVE')
+        dos.command(select_keys(dos, 'SRC') + 'mMOVE')
         dos.command('yq')
         dos.wait('A:\\>')
         expect_marker(dos, 'IF EXIST MOVE\\SRC\\SUB\\CHILD.TXT ECHO MOVE_OK', 'MOVE_OK')
@@ -111,7 +120,7 @@ def main():
         dos.command('MD MOVE')
         expect_marker(dos, 'IF EXIST ' + deep + '\\DEEP.TXT ECHO LIMIT_SOURCE', 'LIMIT_SOURCE')
         open_app(dos)
-        dos.command('jjjjjjjmMOVE')
+        dos.command(select_keys(dos, 'SRC') + 'mMOVE')
         dos.command('yq')
         dos.wait('A:\\>')
         dos.command('CD MOVE\\SRC')

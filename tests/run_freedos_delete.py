@@ -10,6 +10,16 @@ def has_line(screen, text):
     return any(screen[i:i + 80].strip() == text for i in range(0, len(screen), 80))
 
 
+def select_keys(dos, name):
+    screen = dos.screen()
+    for index in range(16):
+        row = screen[(5 + index) * 80:(5 + index) * 80 + 40]
+        fields = row[1:39].split()
+        if fields and fields[0] == name:
+            return 'j' * index
+    raise AssertionError('entry not visible: ' + name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--clean-bios', required=True, type=Path)
@@ -29,8 +39,7 @@ def main():
         dos.command('MC98')
         dos.wait('PC-9800 FILE MANAGER')
         dos.wait('TESTDIR')
-        # Fixture root order is kernel, shell, license, config, autoexec, app, sample, TESTDIR.
-        dos.command('jjjjjjjdnq')
+        dos.command(select_keys(dos, 'TESTDIR') + 'dnq')
         dos.wait('A:\\>')
         dos.command('IF EXIST TESTDIR\\SUB\\CHILD.TXT ECHO STILL_THERE')
         assert has_line(dos.screen(), 'STILL_THERE'), 'cancel deleted TESTDIR: ' + repr(dos.screen())
@@ -38,7 +47,7 @@ def main():
         assert has_line(dos.screen(), 'hello'), 'cancel changed nested content'
         dos.command('MC98')
         dos.wait('PC-9800 FILE MANAGER')
-        dos.command('jjjjjjjdyq')
+        dos.command(select_keys(dos, 'TESTDIR') + 'dyq')
         dos.wait('A:\\>')
         dos.command('IF NOT EXIST TESTDIR\\SUB\\CHILD.TXT ECHO DELETE_OK')
         assert has_line(dos.screen(), 'DELETE_OK'), 'directory still exists'
@@ -50,7 +59,7 @@ def main():
         dos.command('MC98')
         dos.wait('PC-9800 FILE MANAGER')
         dos.wait('EMPTY')
-        dos.command('jjjjjjjdyq')
+        dos.command(select_keys(dos, 'EMPTY') + 'dyq')
         dos.wait('A:\\>')
         dos.command('CD EMPTY')
         assert 'A:\\EMPTY>' not in dos.screen(), 'empty directory still exists'
