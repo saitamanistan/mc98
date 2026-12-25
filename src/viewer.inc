@@ -52,15 +52,87 @@ static void viewer_shift_rows(int delta) {
   }
  }
 }
-static long viewer_previous(int fd,long pos,int count) {
- long current=0,next,history[21]; int n=0,i;
- while(current<pos) {
-  next=viewer_row(fd,current,-1);
-  if(next<=current || next>pos)break;
-  if(n<21)history[n++]=current;
-  else {for(i=1;i<21;i++)history[i-1]=history[i];history[20]=current;}
-  current=next;
+#define VIEWER_HIST_CAP 256
+#define VIEWER_PGDN 0x236
+#define VIEWER_PGUP 0x237
+typedef struct {
+ long offsets[VIEWER_HIST_CAP];
+ int head;
+ int count;
+} ViewerHist;
+static void vhist_reset(ViewerHist *h) { h->head=0; h->count=0; }
+static void vhist_push(ViewerHist *h,long offset) {
+ h->offsets[h->head]=offset;
+ h->head=(h->head+1)%VIEWER_HIST_CAP;
+ if(h->count<VIEWER_HIST_CAP)h->count++;
+}
+static int vhist_pop(ViewerHist *h,int steps,long *out) {
+ int i;
+ if(steps<=0 || h->count<steps)return 0;
+ for(i=0;i<steps;i++){
+  h->head=(h->head+VIEWER_HIST_CAP-1)%VIEWER_HIST_CAP;
+  h->count--;
+  *out=h->offsets[h->head];
  }
+ return 1;
+}
+/* Buffered forward scan used only on cache miss (e.g. after search or beyond history). */
+static long viewer_previous(int fd,long pos,int count) {
+ unsigned char buf[512];
+ long current=0,history[21],bstart=0;
+ int n=0,i,blen=0,bpos=0,col=0;
+ unsigned char lead,trail;
+ long row_start=0;
+ if(pos<=0)return 0;
+ if(lseek(fd,0,SEEK_SET)<0)return 0;
+ while(current<pos){
+  if(bpos>=blen){
+   bstart=current;
+   blen=read(fd,buf,sizeof(buf));
+   bpos=0;
+   if(blen<=0)break;
+  }
+  lead=buf[bpos++];
+  current++;
+  if(lead=='\r')continue;
+  if(lead=='\n'){
+   if(n<21)history[n++]=row_start;
+   else {for(i=1;i<21;i++)history[i-1]=history[i];history[20]=row_start;}
+   row_start=current;col=0;
+   continue;
+  }
+  if(sjis_lead(lead)){
+   if(col>=77){
+    if(n<21)history[n++]=row_start;
+    else {for(i=1;i<21;i++)history[i-1]=history[i];history[20]=row_start;}
+    row_start=current-1;col=0;
+    bpos--;current--;
+    continue;
+   }
+   if(bpos>=blen){
+    bstart=current;
+    blen=read(fd,buf,sizeof(buf));
+    bpos=0;
+    if(blen<=0)break;
+   }
+   trail=buf[bpos++];
+   if(trail<0x40 || trail==0x7f || trail>0xfc){
+    bpos--;
+    col++;
+   } else {
+    current++;
+    col+=2;
+   }
+  } else {
+   col++;
+  }
+  if(col>=78){
+   if(n<21)history[n++]=row_start;
+   else {for(i=1;i<21;i++)history[i-1]=history[i];history[20]=row_start;}
+   row_start=current;col=0;
+  }
+ }
+ (void)bstart;
  if(!n)return 0;
  return history[n>count?n-count:0];
 }
@@ -94,16 +166,18 @@ static void viewer(Panel *a) {
  char path[PATHLEN],query[64],prompt[80],message[80],status_buf[80],last_status[80];
  int fd,c,i,n,eof,redraw_mode;
  long top=0,next,rows[22],found=-1,search_start,new_top;
+ ViewerHist hist;
  if(!a->count || a->e[a->pos].dir || !pathjoin(path,a->path,a->e[a->pos].name))return;
  fd=open(path,O_RDONLY|O_BINARY); if(fd<0){strcpy(status,"Cannot open file");return;}
  query[0]=message[0]=last_status[0]=0;
  for(i=0;i<22;i++)rows[i]=0;
+ vhist_reset(&hist);
  eof=0; next=0;
  /* Draw static chrome once to avoid blanking the screen on every scroll step. */
  viewer_wait_vsync();
  put(0,0,path,80,1);
  line(22,"");
- line(23,"UP/DOWN: scroll  SPACE/B: page  /: search  N: next  Q: close");
+ line(23,"UP/DN: scroll  PGUP/PGDN: page  /: search  N: next  Q: close");
  functionbar(shift_state);
  redraw_mode=3; /* 3=full body, 1=scroll down 1, -1=scroll up 1, 0=chrome/status only */
  for(;;){
@@ -143,15 +217,18 @@ static void viewer(Panel *a) {
   c=keyread(); message[0]=0; redraw_mode=0;
   if(c=='q'||c=='Q'||c==27)break;
   if(c=='j' || c=='J'){
-   if(rows[1]>top){found=-1;redraw_mode=1;}
+   if(rows[1]>top){vhist_push(&hist,top);found=-1;redraw_mode=1;}
   } else if(c=='k' || c=='K'){
-   new_top=viewer_previous(fd,top,1);
-   if(new_top<top){top=new_top;found=-1;redraw_mode=-1;}
-  } else if(c==' ' || c==13){
-   if(next>top){top=next;found=-1;redraw_mode=3;}
-  } else if(c=='b'||c=='B'){
-   new_top=viewer_previous(fd,top,21);
-   if(new_top<top){top=new_top;found=-1;redraw_mode=3;}
+   if(vhist_pop(&hist,1,&new_top)){top=new_top;found=-1;redraw_mode=-1;}
+   else {new_top=viewer_previous(fd,top,1);if(new_top<top){top=new_top;found=-1;redraw_mode=-1;}}
+  } else if(c==' ' || c==13 || c==VIEWER_PGDN){
+   if(next>top){
+    for(i=0;i<21 && rows[i]<next;i++)vhist_push(&hist,rows[i]);
+    top=next;found=-1;redraw_mode=3;
+   }
+  } else if(c=='b'||c=='B'||c==VIEWER_PGUP){
+   if(vhist_pop(&hist,21,&new_top)){top=new_top;found=-1;redraw_mode=3;}
+   else {new_top=viewer_previous(fd,top,21);if(new_top<top){vhist_reset(&hist);top=new_top;found=-1;redraw_mode=3;}}
   } else if(c=='/' || c=='n' || c=='N'){
    if(c=='/'){
     n=0; query[0]=0; cursor_show();
@@ -167,7 +244,7 @@ static void viewer(Panel *a) {
    }
    if(*query){
     search_start=found>=0?found+1:top;
-    if(viewer_search(fd,query,search_start,&found,&top)){strcpy(message,"Match found; N: next match");redraw_mode=3;}
+    if(viewer_search(fd,query,search_start,&found,&top)){vhist_reset(&hist);strcpy(message,"Match found; N: next match");redraw_mode=3;}
     else {found=-1;strcpy(message,"No further match");}
    }
   }

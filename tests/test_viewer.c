@@ -36,5 +36,26 @@ int main(void) {
  assert(SCREEN[0]=='A' && SCREEN[2*80]=='B' && SCREEN[21*80]=='U' && SCREEN[22*80]=='W');
  viewer_clear_row(21);
  assert(SCREEN[21*80]==' ' && SCREEN[21*80+79]==' ' && ATTR[21*80]==0xE1);
+ /* Viewer history cache: O(1) back-scroll, ring wrap, and miss detection. */
+ {
+  ViewerHist h; long out=-1;
+  vhist_reset(&h);
+  assert(!vhist_pop(&h,1,&out));
+  vhist_push(&h,10);vhist_push(&h,20);vhist_push(&h,30);
+  assert(vhist_pop(&h,1,&out) && out==30);
+  assert(vhist_pop(&h,2,&out) && out==10);
+  assert(!vhist_pop(&h,1,&out));
+  for(i=0;i<VIEWER_HIST_CAP+10;i++)vhist_push(&h,(long)(i*100));
+  assert(h.count==VIEWER_HIST_CAP);
+  assert(vhist_pop(&h,1,&out) && out==(long)((VIEWER_HIST_CAP+9)*100));
+  assert(!vhist_pop(&h,VIEWER_HIST_CAP,&out));
+ }
+ /* Buffered viewer_previous across 512-byte boundary. */
+ f=tmpfile();assert(f);fd=fileno(f);
+ for(i=0;i<100;i++)assert(fprintf(f,"LINE%03d\r\n",i)==9);
+ fflush(f);
+ assert(viewer_previous(fd,900,1)==891 && viewer_previous(fd,900,21)==711);
+ assert(viewer_previous(fd,9,1)==0 && viewer_previous(fd,0,1)==0);
+ fclose(f);
  puts("viewer core tests passed");return 0;
 }
