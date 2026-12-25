@@ -44,7 +44,7 @@ def main():
             if dos.read_file('SAMPLE.TXT')!=b'hello\r\nedited\r\n':raise AssertionError('editor output differs')
             screen=dos.screen();rows=[screen[i:i+80] for i in range(0,len(screen),80)]
             if not any('SAMPLE.TXT' in row and '15' in row for row in rows):raise AssertionError('listing did not refresh')
-            dos.press('F2');dos.wait('Refreshed');choose_sample(dos);dos.press('SHIFT+F8');dos.wait('External program returned 0')
+            dos.press('F2');dos.wait('Refreshed');choose_sample(dos);dos.press('F4');dos.wait('External program returned 0')
             if dos.read_file('SAMPLE.TXT')!=b'hello\r\nedited\r\nedited\r\n':raise AssertionError('editor failed after F2')
             quit_app(dos);print('PASS missing editor, configured edit/save/return and F2 refresh')
         with harness.DosSession(args.banks,args.image,{'MC98.EXE':args.exe.read_bytes(),'VZ.COM':editor,'SAMPLE.TXT':b'hello\r\n'}) as dos:
