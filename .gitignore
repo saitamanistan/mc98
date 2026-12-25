@@ -1,13 +1,17 @@
 # Local disk images, tools, and build outputs
 /*
 !/.gitignore
+!/.gitmodules
+!/vendor/
 !/AGENTS.md
 !/README.md
 !/build.ps1
 !/build-fdi.ps1
 !/make-fdi.py
 !/src/
+!/tests/
 !/docs/
 
 # Local agent notes
 /docs/agent/
+/tests/__pycache__/

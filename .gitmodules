@@ -1,0 +1,3 @@
+[submodule "vendor/pc98-clean-bios"]
+	path = vendor/pc98-clean-bios
+	url = https://github.com/saitamanistan/pc98-clean-bios.git
