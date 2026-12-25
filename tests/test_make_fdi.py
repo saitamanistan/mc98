@@ -1,11 +1,14 @@
 import importlib.util
+import os
 from pathlib import Path
 import struct
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-CLEAN_BIOS = Path('/mnt/c/Users/kazuh/vscode/pc98-clean-bios')
+CLEAN_BIOS = Path(os.environ.get('PC98_CLEAN_BIOS', ROOT / 'vendor' / 'pc98-clean-bios'))
+if not (CLEAN_BIOS / 'tests' / 'freedos-boot' / 'make_image.py').is_file():
+    raise unittest.SkipTest('Set PC98_CLEAN_BIOS to a pc98-clean-bios checkout to run test_make_fdi')
 
 
 def load_module(name, path):
