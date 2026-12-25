@@ -12,6 +12,12 @@ static int is_quit_key(int key) { return key=='q' || key=='Q' || key==27; }
 /* Cyan/blue palette: yellow (0xC1) is reserved strictly for warnings, errors and prompts. */
 static unsigned char ui_select_attr(int scheme) { return scheme ? 0x25 : 0xA5; }
 static unsigned char ui_frame_attr(int active_panel) { return active_panel ? 0xA1 : 0x21; }
+static unsigned char ui_entry_attr(int selected,int marked,int is_dir,int scheme) {
+ if(selected)return ui_select_attr(scheme);
+ if(marked)return 0xC1;
+ if(is_dir)return 0xA1;
+ return 0xE1;
+}
 static int status_is_warning(const char *msg) {
  if(!msg || !*msg)return 0;
  if(strstr(msg,"WARNING") || strstr(msg,"Y/N") || strstr(msg,"Cannot") ||

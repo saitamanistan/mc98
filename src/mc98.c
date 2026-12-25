@@ -83,7 +83,7 @@ static void draw(void) {
     if(e->marked)buf[0]='*';
    }
    put(x+1,5+i,buf,width-2,j==active && n==a->pos && n<a->count);
-   if(n<a->count && a->e[n].dir && !(j==active && n==a->pos))color(x+1,5+i,width-2,0xA1);
+   if(n<a->count && !(j==active && n==a->pos))color(x+1,5+i,width-2,ui_entry_attr(0,a->e[n].marked,a->e[n].dir,color_scheme));
    { int col=x+(single_panel?15:19), k=(5+i)*80+col; SCREEN[k]=0x96; if(!(j==active && n==a->pos && n<a->count))ATTR[k]=0x21; }
   }
  }
@@ -335,11 +335,29 @@ static int main_menu(void) {
   {"Single / two panels","Change color","Sort order",0,0,0,0},
   {"Change path","Refresh",0,0,0,0,0}
  };
- MenuState state;int i,rc,key;state.group=state.item=0;
+ MenuState state;int i,k,rc,key,mx,mw=24,count,bot;char label[24];state.group=state.item=0;
  for(;;){
-  draw();put(x[state.group],0,titles[state.group],strlen(titles[state.group]),1);
-  for(i=0;i<menu_counts[state.group];i++)put(x[state.group]-1,2+i,items[state.group][i],24,i==state.item);
+  draw();
+  mx=x[state.group]-1; if(mx+mw>80)mx=80-mw;
+  count=menu_counts[state.group]; bot=2+count;
+  /* Highlight active menu title on row 0 in yellow reverse so selection stands out from cyan bar. */
+  put(x[state.group],0,titles[state.group],(int)strlen(titles[state.group]),0);
+  color(x[state.group],0,(int)strlen(titles[state.group]),0xC5);
+  /* Draw bordered dropdown directly under row 0. */
+  for(k=0;k<mw;k++){
+   SCREEN[1*80+mx+k]=(k==0)?0x9C:((k==mw-1)?0x9D:0x95); ATTR[1*80+mx+k]=0xA1;
+   SCREEN[bot*80+mx+k]=(k==0)?0x9E:((k==mw-1)?0x9F:0x95); ATTR[bot*80+mx+k]=0xA1;
+  }
+  for(i=0;i<count;i++){
+   int row=2+i;
+   SCREEN[row*80+mx]=0x96; ATTR[row*80+mx]=0xA1;
+   SCREEN[row*80+mx+mw-1]=0x96; ATTR[row*80+mx+mw-1]=0xA1;
+   sprintf(label," %-20s ",items[state.group][i]);
+   put(mx+1,row,label,mw-2,0);
+   color(mx+1,row,mw-2,i==state.item?0xC5:0xE1);
+  }
   line(23,"LEFT/RIGHT: menu  UP/DOWN: item  ENTER: select  ESC: cancel");
+  color(0,23,80,0xE1);
   key=keyread();rc=menu_step(&state,key);if(rc)return rc;
  }
 }

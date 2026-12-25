@@ -14,6 +14,8 @@ int main(void) {
  if(!is_quit_key('q') || !is_quit_key('Q') || !is_quit_key(27) || is_quit_key('n') || is_quit_key(13) || is_quit_key(0))return 1;
  if(ui_select_attr(0)!=0xA5 || ui_select_attr(1)!=0x25)return 1;
  if(ui_frame_attr(1)!=0xA1 || ui_frame_attr(0)!=0x21)return 1;
+ if(ui_entry_attr(1,1,1,0)!=0xA5 || ui_entry_attr(1,0,0,1)!=0x25)return 1;
+ if(ui_entry_attr(0,1,0,0)!=0xC1 || ui_entry_attr(0,0,1,0)!=0xA1 || ui_entry_attr(0,0,0,0)!=0xE1)return 1;
  if(ui_status_attr("Ready")!=0xA1 || ui_status_attr("")!=0xA1 || ui_status_attr("Copied")!=0xA1)return 1;
  if(ui_status_attr("WARNING: list limited")!=0xC1 || ui_status_attr("Delete file? Y/N")!=0xC1)return 1;
  if(ui_status_attr("Cannot open path")!=0xC1 || ui_status_attr("Copy failed")!=0xC1)return 1;
