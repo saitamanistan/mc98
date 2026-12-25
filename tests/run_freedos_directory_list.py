@@ -45,6 +45,7 @@ def main():
             dos.press('F10');dos.wait('Exit MC98? Y/N');dos.press('Y');dos.wait('A:\\BIG>')
             dos.command('CLS');dos.command('A:\\MAKE 1');dos.wait('FIXTURE_READY')
             dos.command('A:\\MC98');dos.wait('list limited to 300 entries')
+            dos.press('DOWN');dos.press('SPACE');dos.press('C');dos.wait('Batch disabled: directory list is incomplete')
             dos.press('F10');dos.wait('Exit MC98? Y/N');dos.press('Y');dos.wait('A:\\BIG>')
             print('PASS 300-entry limit and 301-entry warning',flush=True)
         with harness.DosSession(args.banks,args.image,files) as dos:
