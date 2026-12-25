@@ -24,7 +24,8 @@ static unsigned short saved_screen[2000], saved_attributes[2000];
 static char lha_tool[260],rar_tool[260],vz_tool[260];
 static void findtool(char *out,const char *exe,const char *com) { _searchenv(exe,"PATH",out); if(!*out)_searchenv(com,"PATH",out); }
 static void tools_refresh(void) { findtool(lha_tool,"LHA.EXE","LHA.COM"); findtool(rar_tool,"RAR.EXE","RAR.COM"); findtool(vz_tool,"VZ.EXE","VZ.COM"); }
-static int archive_kind(const char *name) { const char *ext=strrchr(name,'.'); if(!ext)return 0; if(!stricmp(ext,".LZH")||!stricmp(ext,".LHA"))return 1; if(!stricmp(ext,".RAR"))return 2; return 0; }
+#include "archive.inc"
+static int archive_kind(const char *name) { return archive_name_kind(name); }
 static int selected_archive(void) { Panel *a=&p[active]; int t; if(!a->count || a->e[a->pos].dir)return 0; t=archive_kind(a->e[a->pos].name); return (t==1 && *lha_tool)||(t==2 && *rar_tool); }
 
 static void put(int x,int y,const char *s,int n,int selected) { int i; for(i=0;i<n;i++){ int k=y*80+x+i; unsigned char c=(*s)?(unsigned char)*s++:' '; SCREEN[k]=c; ATTR[k]=selected?(color_scheme?0xA5:0xC5):0xE1; } }
