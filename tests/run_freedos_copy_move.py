@@ -89,6 +89,9 @@ def main():
         expect_marker(dos, 'IF EXIST MOVE\\SRC\\SUB\\CHILD.TXT ECHO MOVE_OK', 'MOVE_OK')
         expect_marker(dos, 'IF EXIST MOVE\\' + deep + '\\DEEP.TXT ECHO DEEP_MOVE', 'DEEP_MOVE')
         expect_marker(dos, 'IF NOT EXIST SRC\\SUB\\CHILD.TXT ECHO SOURCE_GONE', 'SOURCE_GONE')
+        dos.command('CD SRC')
+        if 'A:\\SRC>' in dos.screen():
+            raise AssertionError('source directory remains after move')
         dos.command('TYPE MOVE\\SRC\\SUB\\CHILD.TXT')
         if not has_line(dos.screen(), 'changed'):
             raise AssertionError('moved contents differ')
@@ -111,6 +114,10 @@ def main():
         dos.command('jjjjjjjmMOVE')
         dos.command('yq')
         dos.wait('A:\\>')
+        dos.command('CD MOVE\\SRC')
+        if 'A:\\MOVE\\SRC>' not in dos.screen():
+            raise AssertionError('depth-limit operation did not start copying')
+        dos.command('CD \\')
         expect_marker(dos, 'IF EXIST ' + deep + '\\DEEP.TXT ECHO SOURCE_SAFE', 'SOURCE_SAFE')
         dos.command('TYPE ' + deep + '\\DEEP.TXT')
         if not has_line(dos.screen(), 'hello'):
