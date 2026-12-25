@@ -61,6 +61,7 @@ static int viewer_search(int fd,const char *query,long start,long *found,long *r
   }
  }
 }
+#ifndef VIEWER_CORE_ONLY
 static void viewer(Panel *a) {
  char path[PATHLEN],query[64],prompt[80],message[80];
  int fd,c,i,n,eof; long top=0,next,rows[22],found=-1,search_start;
@@ -103,3 +104,5 @@ static void viewer(Panel *a) {
  }
  close(fd); strcpy(status,"Viewer closed");
 }
+
+#endif /* VIEWER_CORE_ONLY */
