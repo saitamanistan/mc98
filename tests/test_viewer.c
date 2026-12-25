@@ -23,5 +23,18 @@ int main(void) {
  f=tmpfile();assert(f);fd=fileno(f);for(i=0;i<80;i++)data[i]='X';data[80]='\n';
  assert(fwrite(data,1,81,f)==81);fflush(f);next=viewer_row(fd,0,1);assert(next==78 && SCREEN[80]=='X' && SCREEN[157]=='X');assert(viewer_row(fd,next,-1)==81);fclose(f);
  f=tmpfile();assert(f);fd=fileno(f);data[0]=(char)0x82;data[1]=(char)0xa0;data[2]='\n';assert(fwrite(data,1,3,f)==3);fflush(f);assert(viewer_row(fd,0,1)==3 && SCREEN[80]==0x2204 && SCREEN[81]==0xa204);fclose(f);
+ /* Trailing cell clearing overwrites old characters without full-screen blanking. */
+ for(i=0;i<80;i++){SCREEN[80+i]='Z';ATTR[80+i]=0xC5;}
+ f=tmpfile();assert(f);fd=fileno(f);assert(fwrite("Hi\n",1,3,f)==3);fflush(f);
+ assert(viewer_row(fd,0,1)==3 && SCREEN[80]=='H' && SCREEN[81]=='i' && SCREEN[82]==' ' && SCREEN[159]==' ' && ATTR[82]==0xE1 && ATTR[159]==0xE1);fclose(f);
+ /* Differential row shifting preserves header (row 0) and status (row 22). */
+ for(i=0;i<25;i++){SCREEN[i*80]=(unsigned short)('A'+i);ATTR[i*80]=(unsigned char)(0x10+i);}
+ viewer_shift_rows(1);
+ assert(SCREEN[0]=='A' && SCREEN[80]=='C' && SCREEN[20*80]=='V' && SCREEN[22*80]=='W');
+ for(i=0;i<25;i++){SCREEN[i*80]=(unsigned short)('A'+i);ATTR[i*80]=(unsigned char)(0x10+i);}
+ viewer_shift_rows(-1);
+ assert(SCREEN[0]=='A' && SCREEN[2*80]=='B' && SCREEN[21*80]=='U' && SCREEN[22*80]=='W');
+ viewer_clear_row(21);
+ assert(SCREEN[21*80]==' ' && SCREEN[21*80+79]==' ' && ATTR[21*80]==0xE1);
  puts("viewer core tests passed");return 0;
 }
