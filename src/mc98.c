@@ -15,7 +15,8 @@
 #define SCREEN ((volatile unsigned short far *)MK_FP(0xA000,0))
 #define ATTR ((volatile unsigned short far *)MK_FP(0xA200,0))
 typedef struct { char name[13]; unsigned char dir, attr; unsigned short date, time; unsigned long size; } Entry;
-typedef struct { char path[PATHLEN]; Entry e[LIMIT]; int count, pos, top, truncated; } Panel;
+typedef struct { char path[PATHLEN]; Entry e[LIMIT]; int count, pos, top, truncated, sort_mode; } Panel;
+#include "sort.inc"
 static Panel p[2], swap_panel; static int active, single_panel; static char status[80];
 static int color_scheme;
 static unsigned short saved_screen[2000], saved_attributes[2000];
@@ -34,7 +35,7 @@ static void functionbar(int shifted) { static const char *normal[10]={"1 Help","
 static int keyread(void) { union REGS in,out; int shift=-1; for(;;) { in.x.ax=0x0200; int86(0x18,&in,&out); shift_state=out.h.al&1; if(shift!=shift_state){shift=shift_state;functionbar(shift);} in.x.ax=0x0100; in.x.bx=0; int86(0x18,&in,&out); if(out.h.bh)break; } in.x.ax=0; int86(0x18,&in,&out); if(out.h.ah>=0x82 && out.h.ah<=0x8b)return 0x300+out.h.ah-0x82; if(out.h.ah>=0x62 && out.h.ah<=0x6b)return (shift_state?0x300:0x162)+out.h.ah-0x62; if(out.h.ah==0x3a)return 'k'; if(out.h.ah==0x3d)return 'j'; return out.h.al; }
 static void frame(int x,int width,int selected) { int i; unsigned char a=selected?(color_scheme?0xA1:0xC1):0xA1; for(i=0;i<width;i++){int top=2*80+x+i,bottom=21*80+x+i; SCREEN[top]=i==0?0x9C:(i==width-1?0x9D:0x95); SCREEN[bottom]=i==0?0x9E:(i==width-1?0x9F:0x95); ATTR[top]=ATTR[bottom]=a;} for(i=3;i<21;i++){int left=i*80+x,right=left+width-1; SCREEN[left]=SCREEN[right]=0x96; ATTR[left]=ATTR[right]=a;} }
 static int pathjoin(char *out,const char *base,const char *name) { int n=strlen(base); if(n+strlen(name)+2>=PATHLEN) return 0; strcpy(out,base); if(n && out[n-1]!='\\') strcat(out,"\\"); strcat(out,name); return 1; }
-static void load(Panel *a) { struct find_t f; char pat[PATHLEN]; unsigned rc; a->count=a->pos=a->top=a->truncated=0; { int n=strlen(a->path); while(n>3 && a->path[n-1]=='\\')n--; if(n>3){strcpy(a->e[0].name,".."); a->e[0].dir=1; a->e[0].size=0; a->e[0].attr=0; a->e[0].date=a->e[0].time=0; a->count=1;} } if(!pathjoin(pat,a->path,"*.*")) { strcpy(status,"Path too long"); return; } rc=_dos_findfirst(pat,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&f); while(!rc) { if(strcmp(f.name,".") && strcmp(f.name,"..")) { if(a->count==LIMIT) {a->truncated=1; break;} strcpy(a->e[a->count].name,f.name); a->e[a->count].dir=(f.attrib & DIRBIT)!=0; a->e[a->count].size=f.size; a->e[a->count].attr=f.attrib; a->e[a->count].date=f.wr_date; a->e[a->count].time=f.wr_time; a->count++; } rc=_dos_findnext(&f); } }
+static void load(Panel *a) { struct find_t f; char pat[PATHLEN]; unsigned rc; a->count=a->pos=a->top=a->truncated=0; { int n=strlen(a->path); while(n>3 && a->path[n-1]=='\\')n--; if(n>3){strcpy(a->e[0].name,".."); a->e[0].dir=1; a->e[0].size=0; a->e[0].attr=0; a->e[0].date=a->e[0].time=0; a->count=1;} } if(!pathjoin(pat,a->path,"*.*")) { strcpy(status,"Path too long"); return; } rc=_dos_findfirst(pat,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&f); while(!rc) { if(strcmp(f.name,".") && strcmp(f.name,"..")) { if(a->count==LIMIT) {a->truncated=1; break;} strcpy(a->e[a->count].name,f.name); a->e[a->count].dir=(f.attrib & DIRBIT)!=0; a->e[a->count].size=f.size; a->e[a->count].attr=f.attrib; a->e[a->count].date=f.wr_date; a->e[a->count].time=f.wr_time; a->count++; } rc=_dos_findnext(&f); } sort_entries(a->e,a->count,a->sort_mode); }
 static void draw(void) {
  int i,j,x,width,first,last; char buf[80];
  line(0," MC98                         PC-9800 FILE MANAGER                    T: COLORS");
@@ -65,7 +66,7 @@ static void draw(void) {
   }
  }
  line(22,status); color(0,22,80,0xC1);
- line(23,(p[0].truncated || p[1].truncated)?"WARNING: list limited to 200 entries":"ENTER: open/view  TAB: panel  F9: display mode  T: color scheme");
+ line(23,(p[0].truncated || p[1].truncated)?"WARNING: list limited to 200 entries":"ENTER: open/view  TAB: panel  F9: mode  S: sort  T: color");
  functionbar(shift_state);
 }
 static void mode_menu(void) {
@@ -104,8 +105,85 @@ static int destination(char *path,const char *initial) {
 }
 static void up(Panel *a) { int n=strlen(a->path); char *s; while(n>3 && a->path[n-1]=='\\') a->path[--n]=0; s=strrchr(a->path,'\\'); if(s && s>a->path+2) *s=0; else if(s) s[1]=0; load(a); }
 static int copyfile(const char *from,const char *to) { int in,out,n,w,ok=1; char *buf; in=open(from,O_RDONLY|O_BINARY); if(in<0)return 0; out=open(to,O_WRONLY|O_CREAT|O_EXCL|O_BINARY,S_IREAD|S_IWRITE); if(out<0){close(in);return 0;} buf=malloc(8192); if(!buf)ok=0; while(ok && (n=read(in,buf,8192))>0) { w=write(out,buf,n); if(w!=n)ok=0; } if(ok && n<0)ok=0; if(close(out))ok=0; close(in); free(buf); if(!ok)remove(to); return ok; }
-static void action(int key) { Panel *a=&p[active],*b=&p[1-active]; char from[PATHLEN],to[PATHLEN],dest[PATHLEN],prompt[80]; Entry *e; if(!a->count)return; e=&a->e[a->pos]; if(e->dir){strcpy(status,"File operations do not support directories");return;} if(!pathjoin(from,a->path,e->name)){strcpy(status,"Path too long");return;} if(key=='d') { sprintf(prompt,"Delete %s? Y/N",e->name); if(ask(prompt)){ if(remove(from))strcpy(status,"Delete failed"); else strcpy(status,"Deleted"); } } else { if(!destination(dest,b->path))return; if(!pathjoin(to,dest,e->name)){strcpy(status,"Path too long");return;} if(!stricmp(from,to)){strcpy(status,"Source and destination are the same");return;} sprintf(prompt,"%s %s? Y/N (destination shown below)",key=='c'?"Copy":"Move",e->name); strncpy(status,prompt,79);status[79]=0;draw(); {char part[65]; int n=strlen(dest); memcpy(part,dest,n<64?n:64);part[n<64?n:64]=0;line(21,part);line(23,n>64?dest+64:"");} {int c=keyread(); if(c=='y'||c=='Y'){ if(!copyfile(from,to))strcpy(status,"Copy failed (destination exists or I/O error)"); else if(key=='m' && remove(from))strcpy(status,"Copied, but source delete failed"); else strcpy(status,key=='m'?"Moved":"Copied"); }} } load(a);load(b); }
-static void gotopath(Panel *a) { char s[PATHLEN]; int n=0,c; strcpy(status,"Enter full DOS path (ESC cancels):"); draw(); put(0,23,"",80,0); for(;;){c=keyread(); if(c==27)return; if(c==13)break; if(c==8){if(n)n--;}else if(c>=32 && c<127 && n<PATHLEN-1)s[n++]=(char)c; s[n]=0;put(0,23,s,80,0);} if(n<3 || s[1]!=':' || s[2]!='\\') {strcpy(status,"Use a full path, e.g. A:\\");return;} { struct find_t f; char pat[PATHLEN]; if(!pathjoin(pat,s,"*.*")){strcpy(status,"Path too long");return;} /* Validate via chdir, then restore process directory. */ if(chdir(s)){strcpy(status,"Cannot open path");return;} if(!_getdcwd((s[0] | 32)-'a'+1,a->path,PATHLEN)){strcpy(status,"Cannot read path");return;} load(a); strcpy(status,"Path changed"); } }
+#define TREE_DEPTH_LIMIT 16
+static int tree_join(char *out,const char *base,const char *name) { return pathjoin(out,base,name); }
+static int tree_remove_file(const char *path) { return remove(path); }
+static int tree_remove_dir(const char *path) { return rmdir(path); }
+/* Restart the search after each removal, so mutations never invalidate a cursor. */
+static int tree_next(const char *path,char *name,int *isdir) {
+ struct find_t f; char pat[PATHLEN]; unsigned rc;
+ if(!pathjoin(pat,path,"*.*"))return -1;
+ rc=_dos_findfirst(pat,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&f);
+ while(!rc) {
+  if(strcmp(f.name,".") && strcmp(f.name,"..")) { strcpy(name,f.name); *isdir=(f.attrib & DIRBIT)!=0; return 1; }
+  rc=_dos_findnext(&f);
+ }
+ return (rc==2 || rc==18)?0:-1;
+}
+#include "directory_delete.inc"
+typedef struct { struct find_t found; } CopyIterator;
+static int copy_tree_join(char *out,const char *base,const char *name) { return pathjoin(out,base,name); }
+static int copy_tree_mkdir(const char *path) { return mkdir(path); }
+static int copy_tree_file(const char *from,const char *to) { return !copyfile(from,to); }
+static int copy_tree_next(CopyIterator *it,const char *path,int first,char *name,int *isdir) {
+ char pat[PATHLEN]; unsigned rc;
+ if(first){if(!pathjoin(pat,path,"*.*"))return -1; rc=_dos_findfirst(pat,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&it->found);}
+ else rc=_dos_findnext(&it->found);
+ while(!rc) {
+  if(strcmp(it->found.name,".") && strcmp(it->found.name,"..")){strcpy(name,it->found.name);*isdir=(it->found.attrib & DIRBIT)!=0;return 1;}
+  rc=_dos_findnext(&it->found);
+ }
+ return (rc==2 || rc==18)?0:-1;
+}
+#include "directory_copy.inc"
+static void action(int key) {
+ Panel *a=&p[active],*b=&p[1-active]; char from[PATHLEN],to[PATHLEN],dest[PATHLEN],prompt[80]; Entry *e; int result;
+ if(!a->count)return; e=&a->e[a->pos];
+ if(e->dir && !strcmp(e->name,"..")){strcpy(status,"Cannot operate on parent directory");return;}
+ if(!pathjoin(from,a->path,e->name)){strcpy(status,"Path too long");return;}
+ if(key=='d') {
+  sprintf(prompt,e->dir?"Delete %s and contents? Y/N":"Delete %s? Y/N",e->name);
+  if(ask(prompt)){if(e->dir ? delete_directory_tree(from,0) : remove(from))strcpy(status,"Delete failed; contents may be partially deleted");else strcpy(status,"Deleted");}
+ } else {
+  if(!destination(dest,b->path))return;
+  if(e->dir && !tree_absolute_path(dest)){strcpy(status,"Directory destination must be an absolute 8.3 path");return;}
+  if(!pathjoin(to,dest,e->name)){strcpy(status,"Path too long");return;}
+  if(!stricmp(from,to) || (e->dir && tree_same_or_child(from,to))){strcpy(status,"Cannot use source or its descendant as destination");return;}
+  sprintf(prompt,"%s %s? Y/N (destination shown below)",key=='c'?"Copy":"Move",e->name);
+  strncpy(status,prompt,79);status[79]=0;draw();
+  {char part[65];int n=strlen(dest);memcpy(part,dest,n<64?n:64);part[n<64?n:64]=0;line(21,part);line(23,n>64?dest+64:"");}
+  {int answer=keyread(); if(answer=='y' || answer=='Y') {
+   if(e->dir){result=transfer_directory_tree(from,to,key=='m');if(result==1)strcpy(status,"Copy failed; partial destination may remain");else if(result==2)strcpy(status,"Copied; source deletion incomplete");else strcpy(status,key=='m'?"Moved":"Copied");}
+   else if(!copyfile(from,to))strcpy(status,"Copy failed (destination exists or I/O error)");else if(key=='m' && remove(from))strcpy(status,"Copied, but source delete failed");else strcpy(status,key=='m'?"Moved":"Copied");
+  }}
+ }
+ load(a);load(b);
+}
+#include "path_input.inc"
+/* Change a panel path without leaving DOS's per-drive working directory changed. */
+static int panel_path(Panel *a,const char *path) {
+ char saved[PATHLEN],resolved[PATHLEN]; int drive;
+ drive=(path[0]|32)-'a'+1;
+ if(drive<1 || drive>26 || path[1]!=':' || path[2]!='\\') {strcpy(status,"Use a full DOS path");return 0;}
+ if(!_getdcwd(drive,saved,PATHLEN)){strcpy(status,"Cannot access drive");return 0;}
+ if(chdir(path)){strcpy(status,"Cannot open path");return 0;}
+ if(!_getdcwd(drive,resolved,PATHLEN)){
+  chdir(saved); strcpy(status,"Cannot read path"); return 0;
+ }
+ if(chdir(saved)){strcpy(status,"Cannot restore working directory");return 0;}
+ strcpy(a->path,resolved); load(a); strcpy(status,"Path changed"); return 1;
+}
+static void gotopath(Panel *a) {
+ char s[PATHLEN]; int n=0,c;
+ strcpy(status,"Full DOS path, or drive letter then ENTER (ESC cancels):"); draw();
+ put(0,23,"",80,0); s[0]=0;
+ for(;;){c=keyread(); if(c==27)return; if(c==13)break;
+  if(c==8){if(n)n--;}else if(c>=32 && c<127 && n<PATHLEN-1)s[n++]=(char)c;
+  s[n]=0;put(0,23,s,80,0);
+ }
+ if(!normalize_path_input(s,sizeof(s))){strcpy(status,"Use a drive letter or full DOS path");return;}
+ panel_path(a,s);
+}
 static void makedir(Panel *a) { char name[13],path[PATHLEN]; int n=0,c; strcpy(status,"New directory name (ESC cancels):"); draw(); put(0,23,"",80,0); name[0]=0; for(;;){c=keyread(); if(c==27)return; if(c==13)break; if(c==8){if(n)n--;} else if(c>=33 && c<127 && n<12 && !strchr("\\/:*?\"<>|",c))name[n++]=(char)c; name[n]=0; put(0,23,name,80,0); } if(!n || !strcmp(name,".") || !strcmp(name,"..") || !pathjoin(path,a->path,name)){strcpy(status,"Invalid name");return;} if(mkdir(path))strcpy(status,"Cannot create directory"); else {load(a);strcpy(status,"Directory created");} }
 static int sjis_lead(unsigned char c) { return (c>=0x81 && c<=0x9f)||(c>=0xe0 && c<=0xef); }
 #include "viewer.inc"
@@ -114,4 +192,4 @@ static void run_external(int op) { Panel *a=&p[active],*b=&p[1-active]; char sou
  old_drive=_getdrive(); drive=(b->path[0]|32)-'a'+1; oldcwd[0]=0; if(op==1 || op==2){if(!_getdcwd(drive,oldcwd,PATHLEN)){strcpy(status,"Cannot access destination drive");return;} _dos_setdrive(drive,&drives); if(chdir(b->path)){_dos_setdrive(old_drive,&drives);strcpy(status,"Cannot access destination");return;}} for(kind=0;kind<25;kind++)line(kind,""); if(op==3)rc=spawnl(P_WAIT,tool,tool,source,NULL); else if(op==2)rc=spawnl(P_WAIT,tool,tool,"a",target,source,NULL); else rc=spawnl(P_WAIT,tool,tool,op==1?"x":"l",source,NULL); if(op==1 || op==2){chdir(oldcwd);_dos_setdrive(old_drive,&drives);} if(op!=3){printf("\r\nReturn code: %d. Press any key.\r\n",rc); keyread();} if(rc==-1)strcpy(status,"Could not start external program"); else sprintf(status,"External program returned %d",rc); load(a);load(b); }
 static void position(Panel *a,int n) { if(!a->count){a->pos=a->top=0;return;} if(n<0)n=0; if(n>=a->count)n=a->count-1; a->pos=n; if(a->pos<a->top)a->top=a->pos; if(a->pos>=a->top+ROWS)a->top=a->pos-ROWS+1; }
 static void shifted_action(int k) { Panel *a=&p[active]; switch(k) { case 0: position(a,0); break; case 1: position(a,a->count-1); break; case 2: position(a,a->pos-ROWS); break; case 3: position(a,a->pos+ROWS); break; case 4: viewer(a);break; case 5: run_external(1);break; case 6: run_external(2);break; case 7: run_external(3);break; case 8: run_external(0);break; } }
-int main(void) { int c; char original[PATHLEN]; save_screen(SCREEN,ATTR,saved_screen,saved_attributes); if(!getcwd(original,PATHLEN))original[0]=0; if(!getcwd(p[0].path,PATHLEN))strcpy(p[0].path,"A:\\"); strcpy(p[1].path,p[0].path); tools_refresh(); load(&p[0]);load(&p[1]); strcpy(status,"Ready"); for(;;){ Panel *a=&p[active]; draw(); c=keyread(); if(c>=0x300 && c<=0x309){ if(c==0x309){if(ask("Exit MC98? Y/N"))break;continue;} shifted_action(c-0x300); continue; } if(c==256+0x62){help_screen();continue;} else if(c==256+0x63)c='r'; else if(c==256+0x64)c='g'; else if(c==256+0x65)c='u'; else if(c==256+0x66)c='c'; else if(c==256+0x67)c='m'; else if(c==256+0x68)c='n'; else if(c==256+0x69)c='d'; else if(c==256+0x6a){mode_menu();continue;} else if(c==256+0x6b)c='q'; if(c>='A'&&c<='Z')c+=32; if(c=='q'){if(ask("Exit MC98? Y/N"))break;continue;} if(c=='t'){color_scheme=!color_scheme; strcpy(status,color_scheme?"Color: cyan":"Color: yellow");} else if(c==9)active=1-active; else if(c=='j' && a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;} else if(c=='k' && a->pos>0){a->pos--;if(a->pos<a->top)a->top--;} else if(c=='u'||c==8)up(a); else if(c=='g')gotopath(a); else if(c=='n')makedir(a); else if(c=='r'){tools_refresh();load(&p[0]);load(&p[1]);strcpy(status,"Refreshed");} else if(c==13 && a->count){if(a->e[a->pos].dir){if(!strcmp(a->e[a->pos].name,".."))up(a); else {char path[PATHLEN]; if(pathjoin(path,a->path,a->e[a->pos].name)){strcpy(a->path,path);load(a);}else strcpy(status,"Path too long");}} else viewer(a);} else if(c=='c'||c=='m'||c=='d')action(c); } if(original[0])chdir(original); restore_screen(SCREEN,ATTR,saved_screen,saved_attributes); return 0; }
+int main(void) { int c; char original[PATHLEN]; save_screen(SCREEN,ATTR,saved_screen,saved_attributes); if(!getcwd(original,PATHLEN))original[0]=0; if(!getcwd(p[0].path,PATHLEN))strcpy(p[0].path,"A:\\"); strcpy(p[1].path,p[0].path); tools_refresh(); load(&p[0]);load(&p[1]); strcpy(status,"Ready"); for(;;){ Panel *a=&p[active]; draw(); c=keyread(); if(c>=0x300 && c<=0x309){ if(c==0x309){if(ask("Exit MC98? Y/N"))break;continue;} shifted_action(c-0x300); continue; } if(c==256+0x62){help_screen();continue;} else if(c==256+0x63)c='r'; else if(c==256+0x64)c='g'; else if(c==256+0x65)c='u'; else if(c==256+0x66)c='c'; else if(c==256+0x67)c='m'; else if(c==256+0x68)c='n'; else if(c==256+0x69)c='d'; else if(c==256+0x6a){mode_menu();continue;} else if(c==256+0x6b)c='q'; if(c>='A'&&c<='Z')c+=32; if(c=='q'){if(ask("Exit MC98? Y/N"))break;continue;} if(c=='s'){static const char *names[]={"Name ascending","Name descending","Size ascending","Size descending","Date ascending","Date descending"};a->sort_mode=(a->sort_mode+1)%6;sort_entries(a->e,a->count,a->sort_mode);a->pos=a->top=0;strcpy(status,names[a->sort_mode]);} else if(c=='t'){color_scheme=!color_scheme; strcpy(status,color_scheme?"Color: cyan":"Color: yellow");} else if(c==9)active=1-active; else if(c=='j' && a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;} else if(c=='k' && a->pos>0){a->pos--;if(a->pos<a->top)a->top--;} else if(c=='u'||c==8)up(a); else if(c=='g')gotopath(a); else if(c=='n')makedir(a); else if(c=='r'){tools_refresh();load(&p[0]);load(&p[1]);strcpy(status,"Refreshed");} else if(c==13 && a->count){if(a->e[a->pos].dir){if(!strcmp(a->e[a->pos].name,".."))up(a); else {char path[PATHLEN]; if(pathjoin(path,a->path,a->e[a->pos].name)){strcpy(a->path,path);load(a);}else strcpy(status,"Path too long");}} else viewer(a);} else if(c=='c'||c=='m'||c=='d')action(c); } if(original[0])chdir(original); restore_screen(SCREEN,ATTR,saved_screen,saved_attributes); return 0; }
