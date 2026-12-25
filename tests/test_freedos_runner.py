@@ -24,16 +24,11 @@ class FakeSession:
 
 
 class ScenarioTests(unittest.TestCase):
-    def test_without_exit_confirmation(self):
-        session = FakeSession(False)
-        runner.run_scenario(session)
-        self.assertEqual(session.commands, ['MC98', 'NTESTDIR', 'Q'])
-        self.assertIn('Directory created', session.expected)
-
-    def test_with_exit_confirmation(self):
+    def test_exit_confirmation(self):
         session = FakeSession(True)
         runner.run_scenario(session)
-        self.assertEqual(session.commands, ['MC98', 'NTESTDIR', 'Q', 'Y'])
+        self.assertEqual(session.commands, ['MC98', 'NTESTDIR', 'QY'])
+        self.assertIn('Directory created', session.expected)
         self.assertEqual(session.expected[-1], 'A:\\>')
 
 

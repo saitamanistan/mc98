@@ -39,7 +39,7 @@ def main():
         dos.command('MC98')
         dos.wait('PC-9800 FILE MANAGER')
         dos.wait('TESTDIR')
-        dos.command(select_keys(dos, 'TESTDIR') + 'dnq')
+        dos.command(select_keys(dos, 'TESTDIR') + 'dnqy')
         dos.wait('A:\\>')
         dos.command('IF EXIST TESTDIR\\SUB\\CHILD.TXT ECHO STILL_THERE')
         assert has_line(dos.screen(), 'STILL_THERE'), 'cancel deleted TESTDIR: ' + repr(dos.screen())
@@ -47,7 +47,7 @@ def main():
         assert has_line(dos.screen(), 'hello'), 'cancel changed nested content'
         dos.command('MC98')
         dos.wait('PC-9800 FILE MANAGER')
-        dos.command(select_keys(dos, 'TESTDIR') + 'dyq')
+        dos.command(select_keys(dos, 'TESTDIR') + 'dyqy')
         dos.wait('A:\\>')
         dos.command('IF NOT EXIST TESTDIR\\SUB\\CHILD.TXT ECHO DELETE_OK')
         assert has_line(dos.screen(), 'DELETE_OK'), 'directory still exists'
@@ -59,7 +59,7 @@ def main():
         dos.command('MC98')
         dos.wait('PC-9800 FILE MANAGER')
         dos.wait('EMPTY')
-        dos.command(select_keys(dos, 'EMPTY') + 'dyq')
+        dos.command(select_keys(dos, 'EMPTY') + 'dyqy')
         dos.wait('A:\\>')
         dos.command('CD EMPTY')
         assert 'A:\\EMPTY>' not in dos.screen(), 'empty directory still exists'

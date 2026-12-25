@@ -18,11 +18,8 @@ def run_scenario(session):
     session.wait('Directory created')
     session.wait('TESTDIR')
     print('PASS create directory', flush=True)
-    session.command('Q')
-    session.wait(('A:\\>', 'Exit MC98? Y/N'))
-    if 'Exit MC98? Y/N' in session.screen():
-        session.command('Y')
-        session.wait('A:\\>')
+    session.command('QY')
+    session.wait('A:\\>')
     print('PASS exit to DOS', flush=True)
 
 
