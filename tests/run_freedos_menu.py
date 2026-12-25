@@ -27,7 +27,7 @@ def main():
         dos.wait('Change path');dos.press('DOWN');dos.press('ENTER');dos.wait('Right panel refreshed')
         for _ in select_keys(dos,'SAMPLE.TXT'):dos.press('DOWN')
         dos.press('F3');dos.wait('hello menu');dos.press('Q');dos.wait('PC-9800 FILE MANAGER')
-        dos.press('F4');dos.wait('VZ not found on PATH')
+        dos.press('F4');dos.wait('Editor not found; set MC98_EDITOR')
         dos.press('G');dos.wait('Full DOS path, or drive letter');dos.press('ESC')
         dos.press('F10');dos.wait('Exit MC98? Y/N');dos.press('Y');dos.wait('A:\\>')
         print('PASS menu navigation, cancel, panels, F3/F4, path and exit')

@@ -8,6 +8,8 @@ $build = Join-Path $project 'dist\fdi-build'
 $files = Join-Path $build 'files'
 New-Item -ItemType Directory -Force (Join-Path $build 'src'), $files | Out-Null
 Copy-Item (Join-Path $project 'src\mc98.c') (Join-Path $build 'src\mc98.c') -Force
+Copy-Item (Join-Path $project 'src\editor.inc') (Join-Path $build 'src\editor.inc') -Force
+
 Copy-Item (Join-Path $project 'src\text_cells.inc') (Join-Path $build 'src\text_cells.inc') -Force
 
 Copy-Item (Join-Path $project 'src\menu.inc') (Join-Path $build 'src\menu.inc') -Force
