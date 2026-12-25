@@ -8,7 +8,7 @@
 #include <io.h>
 #include <sys/stat.h>
 #include <process.h>
-#define LIMIT 200
+#define LIMIT 300
 #define ROWS 16
 #define PATHLEN 128
 #define DIRBIT 0x10
@@ -17,6 +17,7 @@
 typedef struct { char name[13]; unsigned char dir, attr, marked, batch_result; unsigned short date, time; unsigned long size; } Entry;
 typedef struct { char path[PATHLEN]; Entry e[LIMIT]; int count, pos, top, truncated, sort_mode; } Panel;
 #include "sort.inc"
+#include "text_cells.inc"
 #include "menu.inc"
 #include "batch.inc"
 static Panel p[2], swap_panel; static int active, single_panel; static char status[80];
@@ -29,15 +30,21 @@ static void tools_refresh(void) { findtool(lha_tool,"LHA.EXE","LHA.COM"); findto
 static int archive_kind(const char *name) { const char *ext=strrchr(name,'.'); if(!ext)return 0; if(!stricmp(ext,".LZH")||!stricmp(ext,".LHA"))return 1; if(!stricmp(ext,".RAR"))return 2; return 0; }
 static int selected_archive(void) { Panel *a=&p[active]; int t; if(!a->count || a->e[a->pos].dir)return 0; t=archive_kind(a->e[a->pos].name); return (t==1 && *lha_tool)||(t==2 && *rar_tool); }
 
-static void put(int x,int y,const char *s,int n,int selected) { int i; for(i=0;i<n;i++){ int k=y*80+x+i; unsigned char c=(*s)?(unsigned char)*s++:' '; SCREEN[k]=c; ATTR[k]=selected?(color_scheme?0xA5:0xC5):0xE1; } }
+static void put(int x,int y,const char *s,int n,int selected) {
+ int i=0,consumed,k; unsigned short left,right; unsigned char attr=selected?(color_scheme?0xA5:0xC5):0xE1;
+ while(i<n){k=y*80+x+i;consumed=text_cell_next((const unsigned char *)s,n-i,&left,&right);
+  SCREEN[k]=left;ATTR[k]=attr;if(consumed)s+=consumed;i++;
+  if(consumed==2){SCREEN[k+1]=right;ATTR[k+1]=attr;i++;}
+ }
+}
 static void line(int y,const char *s) { put(0,y,s,80,0); }
 static void color(int x,int y,int n,unsigned char a) { int i; for(i=0;i<n;i++)ATTR[y*80+x+i]=a; }
 static int shift_state;
 static void functionbar(int shifted) { static const char *normal[10]={"1 Help","2 Rfrsh","3 View","4 Edit","5 Copy","6 Move","7 MkDir","8 Del","9 Menu","10 Quit"}; const char *alt[10]={"S1 Top","S2 End","S3 PgUp","S4 PgDn","S5 View","","","","","S10 Quit"}; int i; if(selected_archive()){alt[5]="S6 Xtr";alt[8]="S9 List";} if(*lha_tool||*rar_tool)alt[6]="S7 Pack"; if(*vz_tool)alt[7]="S8 VZ"; for(i=0;i<10;i++){put(i*8,24,shifted?alt[i]:normal[i],8,1); color(i*8,24,1,0xE5);} }
 static int keyread(void) { union REGS in,out; int shift=-1; for(;;) { in.x.ax=0x0200; int86(0x18,&in,&out); shift_state=out.h.al&1; if(shift!=shift_state){shift=shift_state;functionbar(shift);} in.x.ax=0x0100; in.x.bx=0; int86(0x18,&in,&out); if(out.h.bh)break; } in.x.ax=0; int86(0x18,&in,&out); if(out.h.ah>=0x82 && out.h.ah<=0x8b)return 0x300+out.h.ah-0x82; if(out.h.ah>=0x62 && out.h.ah<=0x6b)return (shift_state?0x300:0x162)+out.h.ah-0x62; if(out.h.ah==0x3b || out.h.ah==0x3c)return 0x200+out.h.ah; if(out.h.ah==0x3a)return 'k'; if(out.h.ah==0x3d)return 'j'; return out.h.al; }
 static void frame(int x,int width,int selected) { int i; unsigned char a=selected?(color_scheme?0xA1:0xC1):0xA1; for(i=0;i<width;i++){int top=2*80+x+i,bottom=21*80+x+i; SCREEN[top]=i==0?0x9C:(i==width-1?0x9D:0x95); SCREEN[bottom]=i==0?0x9E:(i==width-1?0x9F:0x95); ATTR[top]=ATTR[bottom]=a;} for(i=3;i<21;i++){int left=i*80+x,right=left+width-1; SCREEN[left]=SCREEN[right]=0x96; ATTR[left]=ATTR[right]=a;} }
-static int pathjoin(char *out,const char *base,const char *name) { int n=strlen(base); if(n+strlen(name)+2>=PATHLEN) return 0; strcpy(out,base); if(n && out[n-1]!='\\') strcat(out,"\\"); strcat(out,name); return 1; }
-static void load(Panel *a) { struct find_t f; char pat[PATHLEN]; unsigned rc; a->count=a->pos=a->top=a->truncated=0; { int n=strlen(a->path); while(n>3 && a->path[n-1]=='\\')n--; if(n>3){strcpy(a->e[0].name,".."); a->e[0].dir=1; a->e[0].marked=a->e[0].batch_result=0; a->e[0].size=0; a->e[0].attr=0; a->e[0].date=a->e[0].time=0; a->count=1;} } if(!pathjoin(pat,a->path,"*.*")) { strcpy(status,"Path too long"); return; } rc=_dos_findfirst(pat,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&f); while(!rc) { if(strcmp(f.name,".") && strcmp(f.name,"..")) { if(a->count==LIMIT) {a->truncated=1; break;} strcpy(a->e[a->count].name,f.name); a->e[a->count].dir=(f.attrib & DIRBIT)!=0; a->e[a->count].marked=a->e[a->count].batch_result=0; a->e[a->count].size=f.size; a->e[a->count].attr=f.attrib; a->e[a->count].date=f.wr_date; a->e[a->count].time=f.wr_time; a->count++; } rc=_dos_findnext(&f); } sort_entries(a->e,a->count,a->sort_mode); }
+static int pathjoin(char *out,const char *base,const char *name) { int n=strlen(base); if(n+strlen(name)+2>=PATHLEN) return 0; strcpy(out,base); if(n && !dos_ends_with_separator(out)) strcat(out,"\\"); strcat(out,name); return 1; }
+static void load(Panel *a) { struct find_t f; char pat[PATHLEN]; unsigned rc; a->count=a->pos=a->top=a->truncated=0; { int n=strlen(a->path); while(n>3 && dos_ends_with_separator(a->path)){a->path[--n]=0;} if(n>3){strcpy(a->e[0].name,".."); a->e[0].dir=1; a->e[0].marked=a->e[0].batch_result=0; a->e[0].size=0; a->e[0].attr=0; a->e[0].date=a->e[0].time=0; a->count=1;} } if(!pathjoin(pat,a->path,"*.*")) { strcpy(status,"Path too long"); return; } rc=_dos_findfirst(pat,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_SUBDIR|_A_ARCH,&f); while(!rc) { if(strcmp(f.name,".") && strcmp(f.name,"..")) { if(a->count==LIMIT) {a->truncated=1; break;} strcpy(a->e[a->count].name,f.name); a->e[a->count].dir=(f.attrib & DIRBIT)!=0; a->e[a->count].marked=a->e[a->count].batch_result=0; a->e[a->count].size=f.size; a->e[a->count].attr=f.attrib; a->e[a->count].date=f.wr_date; a->e[a->count].time=f.wr_time; a->count++; } rc=_dos_findnext(&f); } sort_entries(a->e,a->count,a->sort_mode); }
 static void draw(void) {
  int i,j,x,width,first,last; char buf[80];
  line(0," Left    File    Command    Options    Right            PC-9800 FILE MANAGER");
@@ -69,7 +76,7 @@ static void draw(void) {
   }
  }
  line(22,status); color(0,22,80,0xC1);
- if(p[0].truncated || p[1].truncated)line(23,"WARNING: list limited to 200 entries; batch disabled for truncated panel");
+ if(p[0].truncated || p[1].truncated)line(23,"WARNING: list limited to 300 entries; batch disabled for truncated panel");
  else {sprintf(buf,"SPACE: mark  L:%d R:%d   F9: menu  G: path  S: sort",batch_count(p[0].e,p[0].count),batch_count(p[1].e,p[1].count));line(23,buf);}
  functionbar(shift_state);
 }
@@ -100,7 +107,7 @@ static int destination(char *path,const char *initial) {
  if(n<3 || path[1]!=':' || path[2]!='\\'){strcpy(status,"Use a full destination path");return 0;}
  return 1;
 }
-static void up(Panel *a) { int n=strlen(a->path); char *s; while(n>3 && a->path[n-1]=='\\') a->path[--n]=0; s=strrchr(a->path,'\\'); if(s && s>a->path+2) *s=0; else if(s) s[1]=0; load(a); }
+static void up(Panel *a) { int n=strlen(a->path); char *s; while(n>3 && dos_ends_with_separator(a->path)) a->path[--n]=0; s=(char *)dos_last_separator(a->path); if(s && s>a->path+2) *s=0; else if(s) s[1]=0; load(a); }
 static int copyfile(const char *from,const char *to) { int in,out,n,w,ok=1; char *buf; in=open(from,O_RDONLY|O_BINARY); if(in<0)return 0; out=open(to,O_WRONLY|O_CREAT|O_EXCL|O_BINARY,S_IREAD|S_IWRITE); if(out<0){close(in);return 0;} buf=malloc(8192); if(!buf)ok=0; while(ok && (n=read(in,buf,8192))>0) { w=write(out,buf,n); if(w!=n)ok=0; } if(ok && n<0)ok=0; if(close(out))ok=0; close(in); free(buf); if(!ok)remove(to); return ok; }
 #define TREE_DEPTH_LIMIT 16
 static int tree_join(char *out,const char *base,const char *name) { return pathjoin(out,base,name); }
