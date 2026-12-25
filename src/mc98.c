@@ -144,7 +144,31 @@ static void action(int key) {
  }
  load(a);load(b);
 }
-static void gotopath(Panel *a) { char s[PATHLEN]; int n=0,c; strcpy(status,"Enter full DOS path (ESC cancels):"); draw(); put(0,23,"",80,0); for(;;){c=keyread(); if(c==27)return; if(c==13)break; if(c==8){if(n)n--;}else if(c>=32 && c<127 && n<PATHLEN-1)s[n++]=(char)c; s[n]=0;put(0,23,s,80,0);} if(n<3 || s[1]!=':' || s[2]!='\\') {strcpy(status,"Use a full path, e.g. A:\\");return;} { struct find_t f; char pat[PATHLEN]; if(!pathjoin(pat,s,"*.*")){strcpy(status,"Path too long");return;} /* Validate via chdir, then restore process directory. */ if(chdir(s)){strcpy(status,"Cannot open path");return;} if(!_getdcwd((s[0] | 32)-'a'+1,a->path,PATHLEN)){strcpy(status,"Cannot read path");return;} load(a); strcpy(status,"Path changed"); } }
+#include "path_input.inc"
+/* Change a panel path without leaving DOS's per-drive working directory changed. */
+static int panel_path(Panel *a,const char *path) {
+ char saved[PATHLEN],resolved[PATHLEN]; int drive;
+ drive=(path[0]|32)-'a'+1;
+ if(drive<1 || drive>26 || path[1]!=':' || path[2]!='\\') {strcpy(status,"Use a full DOS path");return 0;}
+ if(!_getdcwd(drive,saved,PATHLEN)){strcpy(status,"Cannot access drive");return 0;}
+ if(chdir(path)){strcpy(status,"Cannot open path");return 0;}
+ if(!_getdcwd(drive,resolved,PATHLEN)){
+  chdir(saved); strcpy(status,"Cannot read path"); return 0;
+ }
+ if(chdir(saved)){strcpy(status,"Cannot restore working directory");return 0;}
+ strcpy(a->path,resolved); load(a); strcpy(status,"Path changed"); return 1;
+}
+static void gotopath(Panel *a) {
+ char s[PATHLEN]; int n=0,c;
+ strcpy(status,"Full DOS path, or drive letter then ENTER (ESC cancels):"); draw();
+ put(0,23,"",80,0); s[0]=0;
+ for(;;){c=keyread(); if(c==27)return; if(c==13)break;
+  if(c==8){if(n)n--;}else if(c>=32 && c<127 && n<PATHLEN-1)s[n++]=(char)c;
+  s[n]=0;put(0,23,s,80,0);
+ }
+ if(!normalize_path_input(s,sizeof(s))){strcpy(status,"Use a drive letter or full DOS path");return;}
+ panel_path(a,s);
+}
 static void makedir(Panel *a) { char name[13],path[PATHLEN]; int n=0,c; strcpy(status,"New directory name (ESC cancels):"); draw(); put(0,23,"",80,0); name[0]=0; for(;;){c=keyread(); if(c==27)return; if(c==13)break; if(c==8){if(n)n--;} else if(c>=33 && c<127 && n<12 && !strchr("\\/:*?\"<>|",c))name[n++]=(char)c; name[n]=0; put(0,23,name,80,0); } if(!n || !strcmp(name,".") || !strcmp(name,"..") || !pathjoin(path,a->path,name)){strcpy(status,"Invalid name");return;} if(mkdir(path))strcpy(status,"Cannot create directory"); else {load(a);strcpy(status,"Directory created");} }
 static int sjis_lead(unsigned char c) { return (c>=0x81 && c<=0x9f)||(c>=0xe0 && c<=0xef); }
 #include "viewer.inc"
