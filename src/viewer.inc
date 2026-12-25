@@ -1,10 +1,13 @@
 /* Viewer rows are measured in display cells, including wrapped lines. */
-static long viewer_row(int fd,long start,int screen_row) {
- char ch; unsigned char lead,trail; int n=0,jisrow,jiscell,k;
+static int viewer_hit_attr(long pos,long hl_start,int hl_len) {
+ return (hl_len>0 && pos>=hl_start && pos<hl_start+hl_len) ? 0xC5 : 0xE1;
+}
+static long viewer_row_hl(int fd,long start,int screen_row,long hl_start,int hl_len) {
+ char ch; unsigned char lead,trail,attr; int n=0,jisrow,jiscell,k; long pos=start;
  if(lseek(fd,start,SEEK_SET)<0)return start;
  while(n<78 && read(fd,&ch,1)==1) {
   lead=(unsigned char)ch;
-  if(lead=='\r')continue;
+  if(lead=='\r'){pos++;continue;}
   if(lead=='\n')break;
   if(sjis_lead(lead)) {
    if(n>=77){lseek(fd,-1L,SEEK_CUR);break;}
@@ -16,22 +19,26 @@ static long viewer_row(int fd,long start,int screen_row) {
      jisrow=((lead<0xa0?lead-0x81:lead-0xc1)*2)+0x21;
      if(trail>=0x9f){jisrow++;jiscell=trail-0x7e;}
      else jiscell=trail-(trail<0x7f?0x1f:0x20);
+     attr=(unsigned char)((viewer_hit_attr(pos,hl_start,hl_len)==0xC5 || viewer_hit_attr(pos+1,hl_start,hl_len)==0xC5)?0xC5:0xE1);
      k=screen_row*80+n;
      SCREEN[k]=(unsigned short)(((unsigned)jiscell<<8)|(jisrow-0x20));
      SCREEN[k+1]=(unsigned short)((((unsigned)jiscell|0x80)<<8)|(jisrow-0x20));
-     ATTR[k]=ATTR[k+1]=0xE1;
+     ATTR[k]=ATTR[k+1]=attr;
     }
-    n+=2; continue;
+    pos+=2; n+=2; continue;
    }
   }
   if(lead<32)lead='.';
-  if(screen_row>=0){k=screen_row*80+n;SCREEN[k]=lead;ATTR[k]=0xE1;}
-  n++;
+  if(screen_row>=0){k=screen_row*80+n;SCREEN[k]=lead;ATTR[k]=viewer_hit_attr(pos,hl_start,hl_len);}
+  pos++; n++;
  }
  if(screen_row>=0){
   while(n<80){k=screen_row*80+n;SCREEN[k]=' ';ATTR[k]=0xE1;n++;}
  }
  return lseek(fd,0,SEEK_CUR);
+}
+static long viewer_row(int fd,long start,int screen_row) {
+ return viewer_row_hl(fd,start,screen_row,-1L,0);
 }
 static void viewer_clear_row(int screen_row) {
  int n,base=screen_row*80;
@@ -155,6 +162,26 @@ static int viewer_search(int fd,const char *query,long start,long *found,long *r
   }
  }
 }
+static int viewer_search_prev(int fd,const char *query,long before,long *found,long *row) {
+ char ch; int i,qlen=(int)strlen(query); long candidate,current,next;
+ if(!qlen || before<=0)return 0;
+ for(candidate=before-1;candidate>=0;candidate--){
+  if(lseek(fd,candidate,SEEK_SET)<0 || read(fd,&ch,1)!=1)continue;
+  for(i=0;i<qlen;i++){
+   unsigned char a=(unsigned char)ch,b=(unsigned char)query[i];
+   if(a>='A' && a<='Z')a+=32;
+   if(b>='A' && b<='Z')b+=32;
+   if(a!=b)break;
+   if(i+1<qlen && read(fd,&ch,1)!=1)break;
+  }
+  if(i==qlen){
+   *found=candidate; current=0;
+   while(current<candidate){next=viewer_row(fd,current,-1);if(next<=current || next>candidate)break;current=next;}
+   *row=current; return 1;
+  }
+ }
+ return 0;
+}
 #ifndef VIEWER_CORE_ONLY
 static void viewer_wait_vsync(void) {
  unsigned tries=0;
@@ -177,7 +204,7 @@ static void viewer(Panel *a) {
  viewer_wait_vsync();
  put(0,0,path,80,1);
  line(22,"");
- line(23,"UP/DN: scroll  PGUP/PGDN: page  /: search  N: next  Q: close");
+ line(23,"UP/DN: scroll  PGUP/PGDN: page  /: search  N/P: match  Q: close");
  functionbar(shift_state);
  redraw_mode=3; /* 3=full body, 1=scroll down 1, -1=scroll up 1, 0=chrome/status only */
  for(;;){
@@ -185,7 +212,8 @@ static void viewer(Panel *a) {
    viewer_wait_vsync();
    rows[0]=top; eof=0;
    for(i=0;i<21;i++){
-    rows[i+1]=viewer_row(fd,rows[i],i+1);
+    int hl_len=found>=0?(int)strlen(query):0;
+    rows[i+1]=viewer_row_hl(fd,rows[i],i+1,found,hl_len);
     if(rows[i+1]<=rows[i]){
      eof=1;
      for(;i<21;i++){viewer_clear_row(i+1);rows[i+1]=rows[i];}
@@ -217,10 +245,15 @@ static void viewer(Panel *a) {
   c=keyread(); message[0]=0; redraw_mode=0;
   if(c=='q'||c=='Q'||c==27)break;
   if(c=='j' || c=='J'){
-   if(rows[1]>top){vhist_push(&hist,top);found=-1;redraw_mode=1;}
+   if(rows[1]>top){
+    int had_hit=(found>=0);
+    vhist_push(&hist,top);found=-1;
+    if(had_hit){top=rows[1];redraw_mode=3;}else redraw_mode=1;
+   }
   } else if(c=='k' || c=='K'){
-   if(vhist_pop(&hist,1,&new_top)){top=new_top;found=-1;redraw_mode=-1;}
-   else {new_top=viewer_previous(fd,top,1);if(new_top<top){top=new_top;found=-1;redraw_mode=-1;}}
+   int had_hit=(found>=0);
+   if(vhist_pop(&hist,1,&new_top)){top=new_top;found=-1;redraw_mode=had_hit?3:-1;}
+   else {new_top=viewer_previous(fd,top,1);if(new_top<top){top=new_top;found=-1;redraw_mode=had_hit?3:-1;}}
   } else if(c==' ' || c==13 || c==VIEWER_PGDN){
    if(next>top){
     for(i=0;i<21 && rows[i]<next;i++)vhist_push(&hist,rows[i]);
@@ -231,6 +264,7 @@ static void viewer(Panel *a) {
    else {new_top=viewer_previous(fd,top,21);if(new_top<top){vhist_reset(&hist);top=new_top;found=-1;redraw_mode=3;}}
   } else if(c=='/' || c=='n' || c=='N'){
    if(c=='/'){
+    int had_hit=(found>=0);
     n=0; query[0]=0; cursor_show();
     for(;;){
      sprintf(prompt,"Search (ASCII, case-insensitive): %s",query);line(22,prompt);strcpy(last_status,prompt);
@@ -241,11 +275,20 @@ static void viewer(Panel *a) {
     }
     cursor_hide();
     found=-1;
+    if(had_hit && !*query)redraw_mode=3;
    }
    if(*query){
+    int had_hit=(found>=0);
     search_start=found>=0?found+1:top;
-    if(viewer_search(fd,query,search_start,&found,&top)){vhist_reset(&hist);strcpy(message,"Match found; N: next match");redraw_mode=3;}
-    else {found=-1;strcpy(message,"No further match");}
+    if(viewer_search(fd,query,search_start,&found,&top)){vhist_reset(&hist);strcpy(message,"Match found; N: next, P: prev");redraw_mode=3;}
+    else {found=-1;strcpy(message,"No further match");if(had_hit)redraw_mode=3;}
+   }
+  } else if(c=='p' || c=='P'){
+   if(*query){
+    int had_hit=(found>=0);
+    search_start=found>=0?found:top;
+    if(viewer_search_prev(fd,query,search_start,&found,&top)){vhist_reset(&hist);strcpy(message,"Match found; N: next, P: prev");redraw_mode=3;}
+    else {found=-1;strcpy(message,"No previous match");if(had_hit)redraw_mode=3;}
    }
   }
  }

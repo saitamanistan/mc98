@@ -57,5 +57,23 @@ int main(void) {
  assert(viewer_previous(fd,900,1)==891 && viewer_previous(fd,900,21)==711);
  assert(viewer_previous(fd,9,1)==0 && viewer_previous(fd,0,1)==0);
  fclose(f);
+ /* Search hit highlight marks exact matched bytes in yellow reverse (0xC5). */
+ f=tmpfile();assert(f);fd=fileno(f);
+ assert(fwrite("foo needle bar\n",1,15,f)==15);fflush(f);
+ assert(viewer_row_hl(fd,0,1,4,6)==15);
+ for(i=0;i<14;i++)assert(ATTR[80+i]==((i>=4 && i<10)?0xC5:0xE1));
+ assert(ATTR[80+14]==0xE1);
+ assert(viewer_row_hl(fd,0,1,-1,0)==15);
+ for(i=0;i<14;i++)assert(ATTR[80+i]==0xE1);
+ fclose(f);
+ /* Backward search (P) finds previous match case-insensitively and stops at 0. */
+ f=tmpfile();assert(f);fd=fileno(f);
+ assert(fwrite("Alpha\r\nBeTa\r\nalpha\r\n",1,19,f)==19);fflush(f);
+ assert(viewer_search_prev(fd,"ALPHA",19,&found,&row) && found==13 && row==13);
+ assert(viewer_search_prev(fd,"aLpHa",13,&found,&row) && found==0 && row==0);
+ assert(!viewer_search_prev(fd,"ALPHA",0,&found,&row));
+ assert(!viewer_search_prev(fd,"missing",19,&found,&row));
+ assert(!viewer_search_prev(fd,"",19,&found,&row));
+ fclose(f);
  puts("viewer core tests passed");return 0;
 }
