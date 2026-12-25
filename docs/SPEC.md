@@ -178,3 +178,7 @@ V キーで DOS の論理ドライブ候補を一覧し、上下と Enter で操
 ### ファイル操作エラー（Issue #3）
 
 通常ファイルのコピーではランタイムが示す容量不足、権限／読み取り専用、既存名、パス不在などを通知する。作成後の失敗では部分ファイルの削除を試み、残った可能性を表示する。移動のコピー失敗時は元を削除しない。属性・時刻の保持は保証しない。
+
+### 起動可能なテスト FDI ビルド
+
+`make-fdi.py` に `--boot-image <freedos98-min.img>` を指定すると、`pc98-clean-bios` の `dos_test_harness.build_disk()` を再利用して起動可能な 2HD FAT12 FDI イメージ（先頭 `0x1000` バイト FDI ヘッダ + 1,261,568 バイト生イメージ）を生成する。`--autoexec` を指定すると `AUTOEXEC.BAT` に `@ECHO OFF\r\nMC98.EXE\r\n\x1a` を書き込み、起動時に MC98 を自動起動する。`build-fdi.ps1` は既定で `<CleanBios>\tests\freedos-boot\freedos98-min.img` と `-AutoExec` を使用する。生成したイメージは Git に含めない。容量超過・不正なブートイメージ・存在しないパスはエラー終了する。詳細は `tests/boot-fdi.md` を参照。

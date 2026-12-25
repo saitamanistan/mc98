@@ -1,6 +1,8 @@
 param(
     [string]$Watcom = $env:WATCOM,
-    [Parameter(Mandatory = $true)][string]$CleanBios
+    [Parameter(Mandatory = $true)][string]$CleanBios,
+    [string]$BootImage = '',
+    [switch]$NoAutoExec
 )
 $ErrorActionPreference = 'Stop'
 $project = $PSScriptRoot
@@ -25,5 +27,14 @@ Copy-Item (Join-Path $project 'src\viewer.inc') (Join-Path $build 'src\viewer.in
 Copy-Item (Join-Path $project 'build.ps1') (Join-Path $build 'build.ps1') -Force
 & (Join-Path $build 'build.ps1') -Watcom $Watcom
 Copy-Item (Join-Path $build 'MC98.EXE') (Join-Path $files 'MC98.EXE') -Force
-& python (Join-Path $project 'make-fdi.py') $files (Join-Path $project 'dist\mc98-test.fdi') $CleanBios
+$fdiArgs = @((Join-Path $project 'make-fdi.py'), $files, (Join-Path $project 'dist\mc98-test.fdi'), $CleanBios)
+if (-not $BootImage) {
+    $candidate = Join-Path $CleanBios 'tests\freedos-boot\freedos98-min.img'
+    if (Test-Path $candidate) { $BootImage = $candidate }
+}
+if ($BootImage) {
+    $fdiArgs += @('--boot-image', $BootImage)
+    if (-not $NoAutoExec) { $fdiArgs += '--autoexec' }
+}
+& python @fdiArgs
 if ($LASTEXITCODE -ne 0) { throw 'FDI creation failed' }
