@@ -19,6 +19,7 @@ int main(void) {
  const char *date_desc[]={"..","A","B","a.txt","z.txt","b.txt"};
  expect(a,6,0,name_asc);expect(a,6,1,name_desc);expect(a,6,2,size_asc);expect(a,6,3,size_desc);expect(a,6,4,date_asc);expect(a,6,5,date_desc);
  sort_entries(a,0,0);
+ if(sort_menu_step(0,1)!=1 || sort_menu_step(5,1)!=0 || sort_menu_step(0,-1)!=5 || sort_menu_step(3,-1)!=2)failures++;
  if(failures)return 1;
  puts("sorting tests passed");return 0;
 }

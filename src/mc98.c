@@ -335,8 +335,39 @@ static void run_external(int op) { Panel *a=&p[active],*b=&p[1-active]; char sou
 static void position(Panel *a,int n) { if(!a->count){a->pos=a->top=0;return;} if(n<0)n=0; if(n>=a->count)n=a->count-1; a->pos=n; if(a->pos<a->top)a->top=a->pos; if(a->pos>=a->top+ROWS)a->top=a->pos-ROWS+1; }
 static void shifted_action(int k) { Panel *a=&p[active]; switch(k) { case 0: position(a,0); break; case 1: position(a,a->count-1); break; case 2: position(a,a->pos-ROWS); break; case 3: position(a,a->pos+ROWS); break; case 4: viewer(a);break; case 5: run_external(1);break; case 6: run_external(2);break; case 7: run_external(3);break; case 8: run_external(0);break; } }
 static void change_sort(Panel *a) {
- static const char *names[]={"Name ascending","Name descending","Size ascending","Size descending","Date ascending","Date descending"};
- a->sort_mode=(a->sort_mode+1)%6;sort_entries(a->e,a->count,a->sort_mode);a->pos=a->top=0;strcpy(status,names[a->sort_mode]);
+ static const char *names[6]={"Name ascending","Name descending","Size ascending","Size descending","Date ascending","Date descending"};
+ int i,k,c,selected=a->sort_mode,px=26,pw=28,py=6;
+ char label[28];
+ if(selected<0 || selected>=6)selected=0;
+ for(;;){
+  draw();
+  for(k=0;k<pw;k++){
+   SCREEN[py*80+px+k]=(k==0)?0x9C:((k==pw-1)?0x9D:0x95); ATTR[py*80+px+k]=0xA1;
+   SCREEN[(py+7)*80+px+k]=(k==0)?0x9E:((k==pw-1)?0x9F:0x95); ATTR[(py+7)*80+px+k]=0xA1;
+  }
+  put(px+8,py," Sort order ",12,0); color(px+8,py,12,0xC5);
+  for(i=0;i<6;i++){
+   int row=py+1+i;
+   SCREEN[row*80+px]=0x96; ATTR[row*80+px]=0xA1;
+   SCREEN[row*80+px+pw-1]=0x96; ATTR[row*80+px+pw-1]=0xA1;
+   sprintf(label,"%c %-23s",(i==a->sort_mode)?'*':' ',names[i]);
+   put(px+1,row,label,pw-2,0);
+   color(px+1,row,pw-2,i==selected?0xC5:0xE1);
+  }
+  line(23,"UP/DOWN: select  ENTER: apply sort  ESC: cancel");
+  color(0,23,80,0xE1);
+  c=keyread();
+  if(c==27)return;
+  if(c==13){
+   a->sort_mode=selected;
+   sort_entries(a->e,a->count,a->sort_mode);
+   a->pos=a->top=0;
+   strcpy(status,names[a->sort_mode]);
+   return;
+  }
+  if(c=='j'||c=='J')selected=sort_menu_step(selected,1);
+  else if(c=='k'||c=='K')selected=sort_menu_step(selected,-1);
+ }
 }
 static int main_menu(void) {
  static const char *titles[]={"Left","File","Command","Options","Right"};
@@ -388,4 +419,4 @@ static void menu_action(int choice,Panel *a) {
  case 103:gotopath(&p[1]);break; case 104:load(&p[1]);strcpy(status,"Right panel refreshed");break;
  }
 }
-int main(int argc,char **argv) { int c; char original[PATHLEN],ini_path[PATHLEN]; save_screen(SCREEN,ATTR,saved_screen,saved_attributes); cursor_hide(); config_defaults(&app_cfg); if(config_ini_path(ini_path,sizeof(ini_path),argc>0?argv[0]:0) && !config_load_file(&app_cfg,ini_path))config_write_template(ini_path); color_scheme=app_cfg.color_scheme; single_panel=app_cfg.single_panel; p[0].sort_mode=p[1].sort_mode=app_cfg.sort_mode; if(!getcwd(original,PATHLEN))original[0]=0; if(!getcwd(p[0].path,PATHLEN))strcpy(p[0].path,"A:\\"); strcpy(p[1].path,p[0].path); tools_refresh(); load(&p[0]);load(&p[1]); strcpy(status,"Ready"); for(;;){ Panel *a=&p[active]; draw(); c=keyread(); if(c>=0x300 && c<=0x309){ if(c==0x309){if(ask("Exit MC98? Y/N"))break;continue;} shifted_action(c-0x300); continue; } if(c==256+0x62){help_screen();continue;} else if(c==256+0x63)c='r'; else if(c==256+0x64){viewer(a);continue;} else if(c==256+0x65){run_external(3);continue;} else if(c==256+0x66)c='c'; else if(c==256+0x67)c='m'; else if(c==256+0x68)c='n'; else if(c==256+0x69)c='d'; else if(c==256+0x6a){int choice=main_menu();if(choice>0)menu_action(choice,a);continue;} else if(c==256+0x6b)c='q'; if(c>='A'&&c<='Z')c+=32; if(is_quit_key(c)){if(ask("Exit MC98? Y/N"))break;continue;} if(c==' '){if(!a->count || !batch_toggle(&a->e[a->pos]))strcpy(status,"Cannot mark parent or empty list");else strcpy(status,"Mark toggled");} else if(c=='s'){change_sort(a);} else if(c=='t'){color_scheme=!color_scheme; strcpy(status,color_scheme?"Color: blue":"Color: cyan");} else if(c==9)active=1-active; else if(c==0x236){position(a,a->pos+ROWS);} else if(c==0x237){position(a,a->pos-ROWS);} else if(c=='j' && a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;} else if(c=='k' && a->pos>0){a->pos--;if(a->pos<a->top)a->top--;} else if(c=='u'||c==8)up(a); else if(c=='g')gotopath(a); else if(c=='v')drive_menu(a); else if(c=='n')makedir(a); else if(c=='e')rename_entry(a); else if(c=='r'){tools_refresh();load(&p[0]);load(&p[1]);strcpy(status,"Refreshed");} else if(c==13 && a->count){if(a->e[a->pos].dir){if(!strcmp(a->e[a->pos].name,".."))up(a); else {char path[PATHLEN]; if(pathjoin(path,a->path,a->e[a->pos].name)){strcpy(a->path,path);load(a);}else strcpy(status,"Path too long");}} else viewer(a);} else if(c=='c'||c=='m'||c=='d')action(c); } if(original[0])chdir(original); restore_screen(SCREEN,ATTR,saved_screen,saved_attributes); cursor_show(); return 0; }
+int main(int argc,char **argv) { int c; char original[PATHLEN],ini_path[PATHLEN]; save_screen(SCREEN,ATTR,saved_screen,saved_attributes); cursor_hide(); config_defaults(&app_cfg); if(config_ini_path(ini_path,sizeof(ini_path),argc>0?argv[0]:0) && !config_load_file(&app_cfg,ini_path))config_write_template(ini_path); color_scheme=app_cfg.color_scheme; single_panel=app_cfg.single_panel; p[0].sort_mode=p[1].sort_mode=app_cfg.sort_mode; if(!getcwd(original,PATHLEN))original[0]=0; if(!getcwd(p[0].path,PATHLEN))strcpy(p[0].path,"A:\\"); strcpy(p[1].path,p[0].path); tools_refresh(); load(&p[0]);load(&p[1]); strcpy(status,"Ready"); for(;;){ Panel *a=&p[active]; draw(); c=keyread(); if(c>=0x300 && c<=0x309){ if(c==0x309){if(ask("Exit MC98? Y/N"))break;continue;} shifted_action(c-0x300); continue; } if(c==256+0x62){help_screen();continue;} else if(c==256+0x63)c='r'; else if(c==256+0x64){viewer(a);continue;} else if(c==256+0x65){run_external(3);continue;} else if(c==256+0x66)c='c'; else if(c==256+0x67)c='m'; else if(c==256+0x68)c='n'; else if(c==256+0x69)c='d'; else if(c==256+0x6a){int choice=main_menu();if(choice>0)menu_action(choice,a);continue;} else if(c==256+0x6b)c='q'; if(c>='A'&&c<='Z')c+=32; if(is_quit_key(c)){if(ask("Exit MC98? Y/N"))break;continue;} if(c==' '){if(!a->count || !batch_toggle(&a->e[a->pos]))strcpy(status,"Cannot mark parent or empty list");else {strcpy(status,"Mark toggled");if(a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;}}} else if(c=='s'){change_sort(a);} else if(c=='t'){color_scheme=!color_scheme; strcpy(status,color_scheme?"Color: blue":"Color: cyan");} else if(c==9)active=1-active; else if(c==0x236){position(a,a->pos+ROWS);} else if(c==0x237){position(a,a->pos-ROWS);} else if(c=='j' && a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;} else if(c=='k' && a->pos>0){a->pos--;if(a->pos<a->top)a->top--;} else if(c=='u'||c==8)up(a); else if(c=='g')gotopath(a); else if(c=='v')drive_menu(a); else if(c=='n')makedir(a); else if(c=='e')rename_entry(a); else if(c=='r'){tools_refresh();load(&p[0]);load(&p[1]);strcpy(status,"Refreshed");} else if(c==13 && a->count){if(a->e[a->pos].dir){if(!strcmp(a->e[a->pos].name,".."))up(a); else {char path[PATHLEN]; if(pathjoin(path,a->path,a->e[a->pos].name)){strcpy(a->path,path);load(a);}else strcpy(status,"Path too long");}} else viewer(a);} else if(c=='c'||c=='m'||c=='d')action(c); } if(original[0])chdir(original); restore_screen(SCREEN,ATTR,saved_screen,saved_attributes); cursor_show(); return 0; }
