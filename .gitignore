@@ -1,6 +1,8 @@
 # Local disk images, tools, and build outputs
 /*
 !/.gitignore
+!/.gitmodules
+!/vendor/
 !/AGENTS.md
 !/README.md
 !/build.ps1
@@ -12,3 +14,4 @@
 
 # Local agent notes
 /docs/agent/
+/tests/__pycache__/
