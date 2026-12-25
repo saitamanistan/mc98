@@ -34,7 +34,8 @@ static int editor_find(const char *name,char *out,unsigned cap) {
 }
 static void findtool(char *out,const char *exe,const char *com) { _searchenv(exe,"PATH",out); if(!*out)_searchenv(com,"PATH",out); }
 static void tools_refresh(void) { findtool(lha_tool,"LHA.EXE","LHA.COM"); findtool(rar_tool,"RAR.EXE","RAR.COM"); editor_state=editor_resolve(getenv("MC98_EDITOR"),editor_find,editor_tool,sizeof(editor_tool)); }
-static int archive_kind(const char *name) { const char *ext=strrchr(name,'.'); if(!ext)return 0; if(!stricmp(ext,".LZH")||!stricmp(ext,".LHA"))return 1; if(!stricmp(ext,".RAR"))return 2; return 0; }
+#include "archive.inc"
+static int archive_kind(const char *name) { return archive_name_kind(name); }
 static int selected_archive(void) { Panel *a=&p[active]; int t; if(!a->count || a->e[a->pos].dir)return 0; t=archive_kind(a->e[a->pos].name); return (t==1 && *lha_tool)||(t==2 && *rar_tool); }
 
 static void put(int x,int y,const char *s,int n,int selected) {
