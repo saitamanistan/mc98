@@ -14,6 +14,7 @@ Copy-Item (Join-Path $project 'src\file_copy.inc') (Join-Path $build 'src\file_c
 Copy-Item (Join-Path $project 'src\drive_list.inc') (Join-Path $build 'src\drive_list.inc') -Force
 Copy-Item (Join-Path $project 'src\archive.inc') (Join-Path $build 'src\archive.inc') -Force
 Copy-Item (Join-Path $project 'src\editor.inc') (Join-Path $build 'src\editor.inc') -Force
+Copy-Item (Join-Path $project 'src\config.inc') (Join-Path $build 'src\config.inc') -Force
 Copy-Item (Join-Path $project 'src\text_cells.inc') (Join-Path $build 'src\text_cells.inc') -Force
 Copy-Item (Join-Path $project 'src\menu.inc') (Join-Path $build 'src\menu.inc') -Force
 Copy-Item (Join-Path $project 'src\batch.inc') (Join-Path $build 'src\batch.inc') -Force

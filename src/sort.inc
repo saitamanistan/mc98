@@ -31,3 +31,9 @@ static void sort_entries(Entry *entries,int count,int mode) {
   entries[j]=entry;
  }
 }
+static int sort_menu_step(int current,int delta) {
+ int next=current+delta;
+ if(next<0)return 5;
+ if(next>=6)return 0;
+ return next;
+}
