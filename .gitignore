@@ -2,6 +2,7 @@
 /*
 !/.gitignore
 !/.gitmodules
+!/.github/
 !/vendor/
 !/AGENTS.md
 !/README.md

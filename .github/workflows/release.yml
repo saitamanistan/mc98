@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Run C89 unit tests
+        run: |
+          set -euo pipefail
+          for t in tests/test_*.c; do
+            name=$(basename "$t" .c)
+            gcc -std=c89 -Wall -Wextra -Isrc "$t" -o "/tmp/$name"
+            "/tmp/$name"
+          done
+
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Install Open Watcom v2
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/ow-snapshot.tar.xz \
+            https://github.com/open-watcom/open-watcom-v2/releases/download/Current-build/ow-snapshot.tar.xz
+          mkdir -p /opt/watcom
+          tar -xf /tmp/ow-snapshot.tar.xz -C /opt/watcom
+
+      - name: Build MC98.EXE
+        env:
+          WATCOM: /opt/watcom
+          INCLUDE: /opt/watcom/h
+        run: |
+          export PATH="$WATCOM/binl64:$WATCOM/binl:$PATH"
+          wcl -q -bt=dos -ms -k16384 -fe=MC98.EXE src/mc98.c
+          ls -lh MC98.EXE
+
+      - name: Build data-only MC98.fdi
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release-files
+          cp MC98.EXE dist/release-files/MC98.EXE
+          python3 make-fdi.py dist/release-files dist/MC98.fdi vendor/pc98-clean-bios
+          ls -lh dist/MC98.fdi
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            MC98.EXE
+            dist/MC98.fdi
+            README.md
