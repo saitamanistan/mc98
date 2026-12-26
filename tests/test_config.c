@@ -64,6 +64,12 @@ int main(void) {
  assert(config_ini_path(path,sizeof(path),0) && strcmp(path,"MC98.INI")==0);
  assert(!config_ini_path(path,5,"A:\\MC98.EXE"));
 
+ /* Deferred exit write policy: write template only when path is valid and INI was missing. */
+ assert(config_should_write_on_exit(1,0)==1);
+ assert(config_should_write_on_exit(1,1)==0);
+ assert(config_should_write_on_exit(0,0)==0);
+ assert(config_should_write_on_exit(0,1)==0);
+
  puts("config INI tests passed");
  return 0;
 }

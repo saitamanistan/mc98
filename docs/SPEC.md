@@ -64,8 +64,9 @@ MC98 is a lightweight dual-pane file manager for NEC PC-98 running FreeDOS(98) o
 ## External Tools & Configuration (`MC98.INI`)
 - Archives: `.LZH`/`.LHA` via `LHA.EXE`/`LHA.COM` and `.RAR` via `RAR.EXE`/`RAR.COM`. External tools are not bundled. Note that `LHA 2.55e` may return exit code `0` with `no file` on malformed archives.
 - Editor: `MC98_EDITOR` env var takes precedence; otherwise uses `EDITOR` from `MC98.INI` or detects `VZ.EXE`/`VZ.COM`.
-- `MC98.INI` is loaded from the executable directory (`argv[0]`). If absent, a commented default template is created automatically (write failures on protected media are silently ignored).
+- `MC98.INI` is loaded from the executable directory (`argv[0]`) on startup. If absent on startup, creation of the commented default template is deferred until MC98 exits (write failures on protected media are silently ignored).
   - Supported keys (case-insensitive, `;`/`#` comments, unknown keys ignored): `COLOR=CYAN|BLUE`, `MODE=DUAL|SINGLE`, `SORT=NAME|SIZE|DATE`, `ORDER=ASC|DESC`, `EDITOR=<path>`, `LHA=<path>`, `RAR=<path>`.
+- Startup performance: `getcwd()` and initial directory `load()` execute once (copying panel 0 to panel 1). `tools_refresh()` checks configured paths containing `\`, `/`, or `:` directly without scanning `PATH`, and walks the current directory and unique `PATH` entries once for remaining unresolved tools.
 
 ## Bootable Test FDI Build
 - `make-fdi.py <files> <output.fdi> <clean_bios> [--boot-image <img>] [--autoexec]` builds either a data-only 2HD FAT12 FDI (default) or a bootable FreeDOS(98) FDI reusing `pc98-clean-bios` `dos_test_harness.build_disk()`.

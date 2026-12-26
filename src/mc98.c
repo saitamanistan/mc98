@@ -30,23 +30,77 @@ static int editor_state;
 #include "config.inc"
 static Mc98Config app_cfg;
 #include "editor.inc"
+static int tool_file_exists(const char *path) {
+ struct find_t f;
+ return _dos_findfirst(path,_A_NORMAL|_A_RDONLY|_A_HIDDEN|_A_SYSTEM|_A_ARCH,&f)==0;
+}
 static int editor_find(const char *name,char *out,unsigned cap) {
- char found[260];found[0]=0;_searchenv(name,"PATH",found);
+ char found[260];
+ if(!name || !*name || strlen(name)+1>cap)return 0;
+ if(tool_has_separator(name)){
+  if(!tool_file_exists(name))return 0;
+  strcpy(out,name);return 1;
+ }
+ found[0]=0;_searchenv(name,"PATH",found);
  if(!found[0] || strlen(found)+1>cap)return 0;
  strcpy(out,found);return 1;
 }
-static void findtool(char *out,const char *exe,const char *com) { _searchenv(exe,"PATH",out); if(!*out)_searchenv(com,"PATH",out); }
-static void find_configured_tool(char *out,const char *configured,const char *exe,const char *com) {
- out[0]=0;
- if(configured && *configured){if(editor_find(configured,out,260))return;}
- findtool(out,exe,com);
+static int tool_dir_seen(const char seen[][128],int count,const char *dir) {
+ int i;
+ for(i=0;i<count;i++)if(!stricmp(seen[i],dir))return 1;
+ return 0;
+}
+static void tool_probe_dir(const char *dir,const char *exe,const char *com,char *out_exe,char *out_com) {
+ static char cand[260];
+ if(!*out_exe){
+  if(tool_path_join(cand,sizeof(cand),dir,exe) && tool_file_exists(cand))strcpy(out_exe,cand);
+ }
+ if(!*out_exe && !*out_com){
+  if(tool_path_join(cand,sizeof(cand),dir,com) && tool_file_exists(cand))strcpy(out_com,cand);
+ }
 }
 static void tools_refresh(void) {
  const char *ed=getenv("MC98_EDITOR");
+ const char *path_env;
+ static char seen[16][128];
+ static char lha_com[260],rar_com[260],ed_com[260];
+ static char dir[128];
+ int seen_count=0,need_lha=1,need_rar=1,need_ed=1;
  if(!ed || !*ed)ed=app_cfg.editor[0]?app_cfg.editor:0;
- find_configured_tool(lha_tool,app_cfg.lha,"LHA.EXE","LHA.COM");
- find_configured_tool(rar_tool,app_cfg.rar,"RAR.EXE","RAR.COM");
- editor_state=editor_resolve(ed,editor_find,editor_tool,sizeof(editor_tool));
+ lha_tool[0]=rar_tool[0]=editor_tool[0]=0;
+ lha_com[0]=rar_com[0]=ed_com[0]=0;
+ if(app_cfg.lha[0] && editor_find(app_cfg.lha,lha_tool,sizeof(lha_tool)))need_lha=0;
+ if(app_cfg.rar[0] && editor_find(app_cfg.rar,rar_tool,sizeof(rar_tool)))need_rar=0;
+ if(ed){
+  editor_state=editor_resolve(ed,editor_find,editor_tool,sizeof(editor_tool));
+  need_ed=0;
+ } else {
+  editor_state=0;
+ }
+ if(!need_lha && !need_rar && !need_ed)return;
+ /* Single-pass scan: current directory first, then unique PATH entries. */
+ if(need_lha)tool_probe_dir("","LHA.EXE","LHA.COM",lha_tool,lha_com);
+ if(need_rar)tool_probe_dir("","RAR.EXE","RAR.COM",rar_tool,rar_com);
+ if(need_ed)tool_probe_dir("","VZ.EXE","VZ.COM",editor_tool,ed_com);
+ path_env=getenv("PATH");
+ while(path_env && *path_env){
+  if((!need_lha || lha_tool[0]) && (!need_rar || rar_tool[0]) && (!need_ed || editor_tool[0]))break;
+  if(!tool_next_path_dir(&path_env,dir,sizeof(dir)))continue;
+  if(!strcmp(dir,"."))continue;
+  if(seen_count<16){
+   if(tool_dir_seen(seen,seen_count,dir))continue;
+   strcpy(seen[seen_count++],dir);
+  }
+  if(need_lha && !lha_tool[0])tool_probe_dir(dir,"LHA.EXE","LHA.COM",lha_tool,lha_com);
+  if(need_rar && !rar_tool[0])tool_probe_dir(dir,"RAR.EXE","RAR.COM",rar_tool,rar_com);
+  if(need_ed && !editor_tool[0])tool_probe_dir(dir,"VZ.EXE","VZ.COM",editor_tool,ed_com);
+ }
+ if(need_lha && !lha_tool[0] && lha_com[0])strcpy(lha_tool,lha_com);
+ if(need_rar && !rar_tool[0] && rar_com[0])strcpy(rar_tool,rar_com);
+ if(need_ed){
+  if(!editor_tool[0] && ed_com[0])strcpy(editor_tool,ed_com);
+  editor_state=editor_tool[0]?1:0;
+ }
 }
 #include "archive.inc"
 static int archive_kind(const char *name) { return archive_name_kind(name); }
@@ -484,4 +538,4 @@ static void menu_action(int choice,Panel *a) {
  case 103:gotopath(&p[1]);break; case 104:load(&p[1]);strcpy(status,"Right panel refreshed");break;
  }
 }
-int main(int argc,char **argv) { int c; char original[PATHLEN],ini_path[PATHLEN]; _harderr(mc98_harderr); save_screen(SCREEN,ATTR,saved_screen,saved_attributes); cursor_hide(); config_defaults(&app_cfg); if(config_ini_path(ini_path,sizeof(ini_path),argc>0?argv[0]:0) && !config_load_file(&app_cfg,ini_path))config_write_template(ini_path); color_scheme=app_cfg.color_scheme; single_panel=app_cfg.single_panel; p[0].sort_mode=p[1].sort_mode=app_cfg.sort_mode; if(!getcwd(original,PATHLEN))original[0]=0; if(!getcwd(p[0].path,PATHLEN))strcpy(p[0].path,"A:\\"); strcpy(p[1].path,p[0].path); tools_refresh(); load(&p[0]);load(&p[1]); strcpy(status,"Ready"); for(;;){ Panel *a=&p[active]; draw(); c=keyread(); if(c>=0x300 && c<=0x309){ if(c==0x309){if(ask("Exit MC98? Y/N"))break;continue;} shifted_action(c-0x300); continue; } if(c==256+0x62){help_screen();continue;} else if(c==256+0x63)c='r'; else if(c==256+0x64){viewer(a);continue;} else if(c==256+0x65){run_external(3);continue;} else if(c==256+0x66)c='c'; else if(c==256+0x67)c='m'; else if(c==256+0x68)c='n'; else if(c==256+0x69)c='d'; else if(c==256+0x6a){int choice=main_menu();if(choice>0)menu_action(choice,a);continue;} else if(c==256+0x6b)c='q'; if(c>='A'&&c<='Z')c+=32; if(is_quit_key(c)){if(ask("Exit MC98? Y/N"))break;continue;} if(c==' '){if(!a->count || !batch_toggle(&a->e[a->pos]))strcpy(status,"Cannot mark parent or empty list");else {strcpy(status,"Mark toggled");if(a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;}}} else if(c=='s'){change_sort(a);} else if(c=='t'){color_scheme=!color_scheme; strcpy(status,color_scheme?"Color: blue":"Color: cyan");} else if(c==9)active=1-active; else if(c==0x236){position(a,a->pos+ROWS);} else if(c==0x237){position(a,a->pos-ROWS);} else if(c=='j' && a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;} else if(c=='k' && a->pos>0){a->pos--;if(a->pos<a->top)a->top--;} else if(c=='u'||c==8)up(a); else if(c=='g')gotopath(a); else if(c=='v')drive_menu(a); else if(c=='n')makedir(a); else if(c=='e')rename_entry(a); else if(c=='r'){tools_refresh();load(&p[0]);load(&p[1]);strcpy(status,"Refreshed");} else if(c==13 && a->count){if(a->e[a->pos].dir){if(!strcmp(a->e[a->pos].name,".."))up(a); else {char path[PATHLEN]; if(pathjoin(path,a->path,a->e[a->pos].name)){strcpy(a->path,path);load(a);}else strcpy(status,"Path too long");}} else viewer(a);} else if(c=='c'||c=='m'||c=='d')action(c); } if(original[0])chdir(original); restore_screen(SCREEN,ATTR,saved_screen,saved_attributes); cursor_show(); return 0; }
+int main(int argc,char **argv) { int c,has_ini,ini_loaded=0; char original[PATHLEN],ini_path[PATHLEN]; _harderr(mc98_harderr); save_screen(SCREEN,ATTR,saved_screen,saved_attributes); cursor_hide(); config_defaults(&app_cfg); has_ini=config_ini_path(ini_path,sizeof(ini_path),argc>0?argv[0]:0); if(has_ini)ini_loaded=config_load_file(&app_cfg,ini_path); color_scheme=app_cfg.color_scheme; single_panel=app_cfg.single_panel; p[0].sort_mode=p[1].sort_mode=app_cfg.sort_mode; if(!getcwd(original,PATHLEN))original[0]=0; if(original[0])strcpy(p[0].path,original); else strcpy(p[0].path,"A:\\"); tools_refresh(); load(&p[0]); p[1]=p[0]; strcpy(status,"Ready"); for(;;){ Panel *a=&p[active]; draw(); c=keyread(); if(c>=0x300 && c<=0x309){ if(c==0x309){if(ask("Exit MC98? Y/N"))break;continue;} shifted_action(c-0x300); continue; } if(c==256+0x62){help_screen();continue;} else if(c==256+0x63)c='r'; else if(c==256+0x64){viewer(a);continue;} else if(c==256+0x65){run_external(3);continue;} else if(c==256+0x66)c='c'; else if(c==256+0x67)c='m'; else if(c==256+0x68)c='n'; else if(c==256+0x69)c='d'; else if(c==256+0x6a){int choice=main_menu();if(choice>0)menu_action(choice,a);continue;} else if(c==256+0x6b)c='q'; if(c>='A'&&c<='Z')c+=32; if(is_quit_key(c)){if(ask("Exit MC98? Y/N"))break;continue;} if(c==' '){if(!a->count || !batch_toggle(&a->e[a->pos]))strcpy(status,"Cannot mark parent or empty list");else {strcpy(status,"Mark toggled");if(a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;}}} else if(c=='s'){change_sort(a);} else if(c=='t'){color_scheme=!color_scheme; strcpy(status,color_scheme?"Color: blue":"Color: cyan");} else if(c==9)active=1-active; else if(c==0x236){position(a,a->pos+ROWS);} else if(c==0x237){position(a,a->pos-ROWS);} else if(c=='j' && a->pos+1<a->count){a->pos++;if(a->pos>=a->top+ROWS)a->top++;} else if(c=='k' && a->pos>0){a->pos--;if(a->pos<a->top)a->top--;} else if(c=='u'||c==8)up(a); else if(c=='g')gotopath(a); else if(c=='v')drive_menu(a); else if(c=='n')makedir(a); else if(c=='e')rename_entry(a); else if(c=='r'){tools_refresh();load(&p[0]);load(&p[1]);strcpy(status,"Refreshed");} else if(c==13 && a->count){if(a->e[a->pos].dir){if(!strcmp(a->e[a->pos].name,".."))up(a); else {char path[PATHLEN]; if(pathjoin(path,a->path,a->e[a->pos].name)){strcpy(a->path,path);load(a);}else strcpy(status,"Path too long");}} else viewer(a);} else if(c=='c'||c=='m'||c=='d')action(c); } if(config_should_write_on_exit(has_ini,ini_loaded))config_write_template(ini_path); if(original[0])chdir(original); restore_screen(SCREEN,ATTR,saved_screen,saved_attributes); cursor_show(); return 0; }

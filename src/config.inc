@@ -112,6 +112,9 @@ static int config_write_template(const char *path) {
  fputs(";RAR=C:\\TOOLS\\RAR.EXE\r\n",f);
  return fclose(f)==0;
 }
+static int config_should_write_on_exit(int has_path,int loaded) {
+ return has_path && !loaded;
+}
 static int config_ini_path(char *out,unsigned cap,const char *argv0) {
  const char *last=0,*p;
  unsigned dirlen;
